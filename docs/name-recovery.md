@@ -113,3 +113,47 @@ What's only in SWGB (481 names) shows where its own code is:
 AI, and more of the information and tactical AI. What's only in Age of
 Empires II (405) includes the monk AI (`TribePriestUnitAIModule`), which SWGB
 replaced. `tools/compare_names.py` makes this comparison.
+
+## Checking the names
+
+Two checks that the matchers don't use measure how often a name is wrong.
+
+**The return check** (`tools/retcheck.py`). MSVC compiles member functions
+as `__thiscall`: the function pops its own stack arguments with `ret N`, so a
+name says how many bytes its function should pop (4,589 of 4,678 member
+names in the base exe fit exactly). The PC build also used `/Gr`, which makes
+free functions `__fastcall`: the first two integer or pointer arguments come
+in registers and the rest are popped; all 142 testable AI script callbacks
+fit. A random name passes by chance 13.6% of the time, which turns the rate
+of contradictions into an estimate of wrong names. After the vtable, AI-table
+and seeded call-graph passes, before any fixes, the estimate for the base exe
+was 0.7% wrong at high confidence, 1.8% at medium and 3.8% at low (1.3%
+overall), for the two names in three the check can test.
+
+**A hand check.** 50 names drawn at random (20 high, 20 medium, 10 low),
+each judged on evidence the matchers didn't use: the PC code read side by
+side with the Mac code, the name's slot in the Mac class's vtable, the vtable
+a constructor stores, and the return check. 49 were right; the wrong one was
+a low-confidence name for a logging stub that the PC build compiles to a
+shared bare `ret`.
+
+What the checks found:
+
+- **Library code.** MSVC links the program's code, then the import thunks,
+  then the C runtime. 15 Mac names had landed in the runtime: `__ftol` was
+  called `SetFilePointer`, and `free` was named as a destructor. Both PC exes
+  link the same runtime bytes, so pairing them had seemed to confirm these.
+  `tools/clean_library.py` drops names past the import thunks and names the
+  thunks after their imports.
+- **Signatures the port changed.** `rge_read` and `rge_write` take a fourth
+  argument on the Mac (the size to byte-swap); on the PC, 1,979 of the 2,050
+  calls to `rge_read` push one argument besides the two in registers. A name
+  the return check contradicts can still be right when other evidence for it
+  is overwhelming.
+- **Catalog fragments.** 249 entries in the base exe's function catalog (246
+  in Clone Campaigns) are blocks inside the function before them: they start
+  at unaligned addresses that the previous function falls into. A lift has
+  to merge them back.
+
+After the fixes, the base exe has 5,151 names: 78.5% of its own 6,522
+functions, leaving out the runtime, the thunks and the fragments.

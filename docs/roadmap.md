@@ -20,16 +20,20 @@ whose CodeWarrior traceback tables name 8,359 and 8,281 functions.
       each function's string references, calls and imports collected.
 - [x] **M3. Anchors.** Functions that share a string used nowhere else are
       paired.
-- [ ] **M4. Spread the matches.** Call graph and source order, then pairing
-      the two PC exes and carrying names between them (done), with a
-      confidence and its evidence for every name (done). Still to do:
-      vtables, the Mac build's Win32 and DirectX stand-ins paired with the PC
-      imports, and more rounds of call-graph and order matching.
+- [x] **M4. Spread the matches.** Call graph and source order, then pairing
+      the two PC exes and carrying names between them, with a confidence and
+      its evidence for every name; vtables, the AI script's registration
+      tables, and call-graph rounds seeded with the names so far, until a
+      round adds under 1%. (The Mac build's DirectX stand-ins turned out to
+      have nothing to pair with: the PC calls DirectX through COM vtables.)
 - [ ] **M5. Outputs.** PC symbol tables (address, name, signature,
       confidence, evidence), a Ghidra script that applies them, and JSON the
-      lift can read.
-- [ ] **M6. Checks.** Spot-check known functions, measure coverage, write a
-      report.
+      lift can read. Made locally; still to come here: the later passes
+      (vtables, AI tables, seeded rounds, fixes) in `tools/build_names.py`,
+      and the Ghidra script once it has been run.
+- [x] **M6. Checks.** A return-convention check over every testable name
+      and a hand check of 50 random names: about 1 name in 75 was wrong
+      before the fixes they led to (see `name-recovery.md`).
 
 ## Goal 2: a first lift
 
