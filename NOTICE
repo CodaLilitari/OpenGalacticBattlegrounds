@@ -7,6 +7,11 @@ OpenGalacticBattlegrounds is developed by Andrei Kiralv with AI collaborators, c
     (PEF reader, traceback names, Mac-to-PC matching), pairing of the two PC
     builds, build and data surveys, tools and documentation
 
+  Muse Code (muse-wonder-full-1.0, by Meta) — completion of the name
+    pipeline in this repo (vtable, AI-table, seeded and fixup passes, with
+    synthetic tests; the r10 tables reproduced from local copies), the
+    first-lift survey and the main-menu run, tools and documentation
+
 These credits are attribution notices under Section 4(d) of the Apache License,
 Version 2.0, and are covered by the OpenGalacticBattlegrounds AI Attribution Addendum
 (LICENSE-ADDENDUM.md).
