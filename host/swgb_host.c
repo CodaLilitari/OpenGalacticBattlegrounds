@@ -13,6 +13,14 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#ifdef _WIN32
+#include <direct.h>
+#include <windows.h>
+#define OGB_CHDIR _chdir
+#else
+#include <unistd.h>
+#define OGB_CHDIR chdir
+#endif
 #ifdef _MSC_VER
 #define strcasecmp _stricmp
 #else
@@ -20,7 +28,11 @@
 #endif
 #include "win32hle.h"
 #include "host.h"
+#include "ogb_assets.h"
+#include "ogb_config.h"
+#include "ogb_gui.h"
 
+#ifndef WM_CLOSE
 #define WM_CLOSE         0x0010u
 #define WM_KEYDOWN       0x0100u
 #define WM_KEYUP         0x0101u
@@ -38,6 +50,7 @@
 #define WM_MBUTTONDOWN   0x0207u
 #define WM_MBUTTONUP     0x0208u
 #define WM_MOUSEWHEEL    0x020Au
+#endif
 
 static char g_frames_dir[1024] = ".";
 static int g_dump_all = 0;
@@ -496,8 +509,13 @@ static void on_poll(void) {
 
 static void usage(const char *argv0) {
     fprintf(stderr,
-        "Usage: %s [options] <Battlegrounds.exe>\n"
+        "Usage: %s [options] [Battlegrounds.exe]\n"
+        "If no executable is given, opens a saved install or the built-in GUI\n"
+        "setup wizard to pick your retail install folder or ISO/BIN+CUE.\n\n"
         "Options:\n"
+        "  --setup                      Open the GUI folder/ISO asset picker before launching\n"
+        "  --game-dir <dir>             Use the specified Game/ directory\n"
+        "  --dump-setup-ui <file.ppm>   Render one headless setup GUI frame to PPM and exit\n"
         "  --fullscreen                 Start fullscreen (default: windowed)\n"
         "  --headless                   Run without opening an SDL window\n"
         "  --script <file>              Run scripted input commands (or SWGB_SCRIPT env)\n"
@@ -513,9 +531,41 @@ static void usage(const char *argv0) {
         argv0);
 }
 
+static int resolve_game_from_config(const ogb_config_t *cfg, int is_cc,
+                                    char *dir_out, size_t dir_sz,
+                                    char *exe_out, size_t exe_sz) {
+    const char *cands[3] = { cfg->game_dir, ".", NULL };
+    char self_dir[1024] = "";
+    if (ogb_self_dir(self_dir, sizeof self_dir) == 0) cands[2] = self_dir;
+
+    for (int i = 0; i < 3; i++) {
+        if (!cands[i] || !*cands[i]) continue;
+        ogb_asset_report_t rep;
+        ogb_inspect_dir(cands[i], cfg->cd_cue, &rep);
+        int data_ok = is_cc ? (rep.has_base_data && rep.has_cc_data) : rep.has_base_data;
+        if (!data_ok) continue;
+
+        const ogb_exe_info_t *ei = is_cc ? &rep.cc_exe : &rep.base_exe;
+        const char *explicit_p = is_cc ? cfg->cc_exe : cfg->base_exe;
+        ogb_exe_info_t exp;
+        if (explicit_p && *explicit_p) {
+            ogb_inspect_exe(explicit_p, is_cc, &exp);
+            if (exp.status == OGB_EXE_READY_V11 || exp.status == OGB_EXE_OTHER_VERSION) ei = &exp;
+        }
+        if (ei->status == OGB_EXE_READY_V11 || ei->status == OGB_EXE_OTHER_VERSION) {
+            snprintf(dir_out, dir_sz, "%s", rep.resolved_dir);
+            snprintf(exe_out, exe_sz, "%s", ei->path);
+            return 1;
+        }
+    }
+    return 0;
+}
+
 int main(int argc, char **argv) {
-    int fullscreen = 0, headless = 0, confine = 1;
+    int fullscreen = 0, headless = 0, confine = 1, force_setup = 0;
     const char *exe = NULL;
+    const char *game_dir_arg = NULL;
+    const char *dump_setup_ui = NULL;
     const char *script_path = getenv("SWGB_SCRIPT");
     const char *reg_path = NULL;
     const char *cd_label = NULL;
@@ -524,9 +574,12 @@ int main(int argc, char **argv) {
     for (int i = 1; i < argc; i++) {
         if (!strcmp(argv[i], "--fullscreen")) fullscreen = 1;
         else if (!strcmp(argv[i], "--headless")) headless = 1;
+        else if (!strcmp(argv[i], "--setup")) force_setup = 1;
         else if (!strcmp(argv[i], "--dump-all")) g_dump_all = 1;
         else if (!strcmp(argv[i], "--trace-input")) g_trace_input = 1;
         else if (!strcmp(argv[i], "--no-confine")) confine = 0;
+        else if (!strcmp(argv[i], "--game-dir") && i + 1 < argc) game_dir_arg = argv[++i];
+        else if (!strcmp(argv[i], "--dump-setup-ui") && i + 1 < argc) dump_setup_ui = argv[++i];
         else if (!strcmp(argv[i], "--script") && i + 1 < argc) script_path = argv[++i];
         else if (!strcmp(argv[i], "--frames-dir") && i + 1 < argc) snprintf(g_frames_dir, sizeof g_frames_dir, "%s", argv[++i]);
         else if (!strcmp(argv[i], "--max-frames") && i + 1 < argc) g_max_frames = atoi(argv[++i]);
@@ -549,7 +602,55 @@ int main(int argc, char **argv) {
             exe = argv[i];
         }
     }
-    if (!exe) { usage(argv[0]); return 2; }
+
+    int guessed_cc = (argv[0] && (strstr(argv[0], "_cc") || strstr(argv[0], "_x1") || strstr(argv[0], "_X1"))) ? 1 : 0;
+    ogb_config_t cfg;
+    ogb_config_load(&cfg, NULL);
+    if (game_dir_arg && *game_dir_arg) {
+        snprintf(cfg.game_dir, sizeof cfg.game_dir, "%s", game_dir_arg);
+    }
+
+    if (dump_setup_ui) {
+        int rc = ogb_gui_run_setup(&cfg, guessed_cc, dump_setup_ui);
+        return rc < 0 ? 1 : 0;
+    }
+
+    char resolved_dir[1024] = "";
+    char resolved_exe[1024] = "";
+    if (!exe || force_setup) {
+        int ready = (!force_setup && resolve_game_from_config(&cfg, guessed_cc,
+                                                              resolved_dir, sizeof resolved_dir,
+                                                              resolved_exe, sizeof resolved_exe));
+        if (!ready) {
+            if (headless) {
+                fprintf(stderr, "[host] no game executable given in headless mode\n");
+                usage(argv[0]);
+                return 2;
+            }
+            int go = ogb_gui_run_setup(&cfg, guessed_cc, NULL);
+            if (go <= 0) return go == 0 ? 0 : 1;
+            if (!resolve_game_from_config(&cfg, guessed_cc,
+                                          resolved_dir, sizeof resolved_dir,
+                                          resolved_exe, sizeof resolved_exe)) {
+                fprintf(stderr, "[host] setup completed but game executable could not be resolved\n");
+                return 1;
+            }
+        }
+        exe = resolved_exe;
+        if (resolved_dir[0]) {
+            if (OGB_CHDIR(resolved_dir) != 0) {
+                fprintf(stderr, "[host] warning: chdir(%s) failed\n", resolved_dir);
+            }
+        }
+        if (cfg.cd_cue[0] && !getenv("HLE_CDAUDIO_PATH")) {
+#ifdef _WIN32
+            SetEnvironmentVariableA("HLE_CDAUDIO_PATH", cfg.cd_cue);
+#else
+            setenv("HLE_CDAUDIO_PATH", cfg.cd_cue, 1);
+#endif
+        }
+        if (cfg.fullscreen) fullscreen = 1;
+    }
     if (script_path && *script_path) {
         if (load_script(script_path) != 0) return 2;
     }
@@ -558,13 +659,18 @@ int main(int argc, char **argv) {
     int is_cc = 0;
     {
         char gdir[1024];
-        snprintf(gdir, sizeof gdir, "%s", exe);
-        char *sl = strrchr(gdir, '/');
-        char *bs = strrchr(gdir, '\\');
-        if (bs && (!sl || bs > sl)) sl = bs;
-        const char *base = sl ? sl + 1 : exe;
-        is_cc = (strstr(base, "_x1") || strstr(base, "_X1")) ? 1 : 0;
-        if (sl) *sl = 0; else snprintf(gdir, sizeof gdir, ".");
+        if (resolved_dir[0]) {
+            snprintf(gdir, sizeof gdir, "%s", resolved_dir);
+            is_cc = guessed_cc;
+        } else {
+            snprintf(gdir, sizeof gdir, "%s", exe);
+            char *sl = strrchr(gdir, '/');
+            char *bs = strrchr(gdir, '\\');
+            if (bs && (!sl || bs > sl)) sl = bs;
+            const char *base = sl ? sl + 1 : exe;
+            is_cc = (strstr(base, "_x1") || strstr(base, "_X1")) ? 1 : 0;
+            if (sl) *sl = 0; else snprintf(gdir, sizeof gdir, ".");
+        }
         /* Both Battlegrounds.exe and battlegrounds_x1.exe check volume label "SWGB_PLAY". */
         const char *lbl = cd_label ? cd_label : "SWGB_PLAY";
         if (*lbl) hle_set_cdrom('D', gdir, lbl);

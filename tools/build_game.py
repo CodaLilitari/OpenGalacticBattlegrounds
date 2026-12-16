@@ -242,9 +242,11 @@ def resolve_toolchain(target, pr, cc_override=None, mem_base=DEFAULT_MEM_BASE, o
         link_flags.append('-Wl,--stack,8388608')
         plat = (host_platform or sys.platform).lower()
         if not plat.startswith(('win', 'msys', 'cygwin')):
-            sys_libs = ['-static-libgcc', '-Wl,-Bstatic', '-lpthread', '-Wl,-Bdynamic', '-lm', '-lws2_32', '-lwinmm']
+            sys_libs = ['-static-libgcc', '-Wl,-Bstatic', '-lpthread', '-Wl,-Bdynamic',
+                        '-lm', '-lws2_32', '-lwinmm', '-lcomdlg32', '-lole32', '-lshell32', '-luuid']
         else:
-            sys_libs = ['-lpthread', '-lm', '-lws2_32', '-lwinmm']
+            sys_libs = ['-lpthread', '-lm', '-lws2_32', '-lwinmm',
+                        '-lcomdlg32', '-lole32', '-lshell32', '-luuid']
         exe_ext = '.exe'
     elif target == 'linux32':
         link_flags.append('-no-pie')
@@ -587,10 +589,22 @@ def execute_plan(plan, args):
     built_hle = compile_parallel(hle_tasks, plan['jobs'])
     print('[build] win32hle (%s): compiled %d/%d objects' % (plan['target'], built_hle, len(hle_objs)), flush=True)
 
-    # Optional eh_shim.c beside host source if win32hle does not define recomp_eh_push yet
+    # Sibling clean-room helper C sources beside host/swgb_host.c (config,
+    # inflate, retail folder/ISO/CAB importer, native dialogs, SDL2 setup GUI).
+    host_dir = os.path.dirname(plan['host_src'])
     extra_host_sources = []
+    for helper in ('ogb_inflate.c', 'ogb_config.c', 'ogb_assets.c', 'ogb_dialog.c', 'ogb_gui.c'):
+        hp = os.path.join(host_dir, helper)
+        if os.path.isfile(hp):
+            extra_host_sources.append(hp)
+    host_headers = [
+        os.path.join(host_dir, h)
+        for h in ('ogb_inflate.h', 'ogb_config.h', 'ogb_assets.h', 'ogb_dialog.h', 'ogb_gui.h')
+        if os.path.isfile(os.path.join(host_dir, h))
+    ]
+    # Optional eh_shim.c beside host source if win32hle does not define recomp_eh_push yet
     if not win32hle_has_eh(hle_dir):
-        eh_shim = os.path.join(os.path.dirname(plan['host_src']), 'eh_shim.c')
+        eh_shim = os.path.join(host_dir, 'eh_shim.c')
         if os.path.isfile(eh_shim):
             extra_host_sources.append(eh_shim)
 
@@ -666,8 +680,8 @@ def execute_plan(plan, args):
         for src in [plan['host_src']] + extra_host_sources:
             obj = os.path.join(v['obj_gen_dir'], 'host_' + os.path.splitext(os.path.basename(src))[0] + '.o')
             host_objs.append(obj)
-            cmd = [tc['cc']] + tc['host_cflags'] + ['-I' + gen_dir, '-c', src, '-o', obj]
-            host_tasks.append((src, obj, cmd, [src] + hle_headers + gen_headers))
+            cmd = [tc['cc']] + tc['host_cflags'] + ['-I' + host_dir, '-I' + gen_dir, '-c', src, '-o', obj]
+            host_tasks.append((src, obj, cmd, [src] + hle_headers + gen_headers + host_headers))
         compile_parallel(host_tasks, plan['jobs'])
 
         link_cmd = (

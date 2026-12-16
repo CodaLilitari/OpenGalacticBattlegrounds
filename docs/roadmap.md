@@ -88,8 +88,10 @@ whose CodeWarrior traceback tables name 8,359 and 8,281 functions.
 - [x] **Build, packaging, CI and docs.** One-command `tools/build_game.py`
       producing `swgb` and `swgb_cc` for `linux64`, `linux32` and `win64`, all
       six built and run (a `macos` target exists but has not been built or
-      run), 24/24 `win32hle` selftests across Linux and Windows, GitHub
-      Actions CI in both repos, and up-to-date Build/Play docs.
+      run), clean-room `ogb-launcher` GUI binary release pipeline + built-in
+      first-run retail folder / ISO / BIN+CUE / InstallShield CAB asset picker
+      in `swgb_host`, 24/24 `win32hle` selftests across Linux and Windows,
+      GitHub Actions CI & release workflows, and up-to-date Build/Play docs.
 
 ## Later
 

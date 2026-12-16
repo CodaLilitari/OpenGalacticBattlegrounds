@@ -1,0 +1,379 @@
+"""Synthetic tests for host C asset/ISO/InstallShield modules and ogb-launcher."""
+import os
+import shutil
+import struct
+import subprocess
+import sys
+import tarfile
+import zipfile
+import zlib
+
+import pytest
+
+REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+HOST_DIR = os.path.join(REPO_ROOT, 'host')
+TOOLS_DIR = os.path.join(REPO_ROOT, 'tools')
+if TOOLS_DIR not in sys.path:
+    sys.path.insert(0, TOOLS_DIR)
+
+import build_launcher  # noqa: E402
+
+
+def _make_synthetic_pe(timestamp=0x3C03FD69, section_name=b'.text'):
+    buf = bytearray(512)
+    buf[0:2] = b'MZ'
+    struct.pack_into('<I', buf, 0x3C, 0x80)
+    buf[0x80:0x84] = b'PE\x00\x00'
+    struct.pack_into('<H', buf, 0x84, 0x014C)  # i386
+    struct.pack_into('<H', buf, 0x86, 1)       # 1 section
+    struct.pack_into('<I', buf, 0x88, timestamp)
+    struct.pack_into('<H', buf, 0x94, 0xE0)    # opt header size
+    buf[0x80 + 24 + 0xE0 : 0x80 + 24 + 0xE0 + len(section_name)] = section_name
+    return bytes(buf)
+
+
+def _iso_dir_record(name_bytes, lba, size, is_dir):
+    rlen = 33 + len(name_bytes)
+    if rlen % 2:
+        rlen += 1
+    rec = bytearray(rlen)
+    rec[0] = rlen
+    struct.pack_into('<I', rec, 2, lba)
+    struct.pack_into('>I', rec, 6, lba)
+    struct.pack_into('<I', rec, 10, size)
+    struct.pack_into('>I', rec, 14, size)
+    rec[25] = 0x02 if is_dir else 0x00
+    struct.pack_into('<H', rec, 28, 1)
+    struct.pack_into('>H', rec, 30, 1)
+    rec[32] = len(name_bytes)
+    rec[33 : 33 + len(name_bytes)] = name_bytes
+    return bytes(rec)
+
+
+def _pack_dir_sector(records):
+    sec = bytearray(2048)
+    pos = 0
+    for r in records:
+        assert pos + len(r) <= 2048
+        sec[pos : pos + len(r)] = r
+        pos += len(r)
+    return bytes(sec)
+
+
+def _make_synthetic_iso(files, joliet=True):
+    """Build a minimal valid ISO9660 (+ optional Joliet SVD) disc image.
+
+    `files` is a dict mapping 'Dir/Name' (up to 2 levels, e.g. 'Game/Data/GENIE.DAT'
+    or 'data1.hdr') -> bytes.
+    """
+    # Build tree of directories
+    tree = {}
+    for path, data in files.items():
+        parts = [p for p in path.split('/') if p]
+        node = tree
+        for d in parts[:-1]:
+            node = node.setdefault(d, {})
+        node[parts[-1]] = data
+
+    # Assign LBAs starting at sector 20 (16=PVD, 17=SVD, 18=terminator)
+    sectors = [bytearray(2048) for _ in range(20)]
+
+    def alloc_file(data):
+        lba = len(sectors)
+        n = max(1, (len(data) + 2047) // 2048)
+        for i in range(n):
+            chunk = data[i * 2048 : (i + 1) * 2048]
+            s = bytearray(2048)
+            s[: len(chunk)] = chunk
+            sectors.append(s)
+        return lba, len(data)
+
+    def build_dir(node, parent_lba, use_joliet):
+        my_lba = len(sectors)
+        sectors.append(bytearray(2048))
+        recs = [
+            _iso_dir_record(b'\x00', my_lba, 2048, True),
+            _iso_dir_record(b'\x01', parent_lba or my_lba, 2048, True),
+        ]
+        for name, val in sorted(node.items()):
+            enc = (name if isinstance(val, dict) else name + ';1')
+            nb = enc.encode('utf-16-be') if use_joliet else enc.upper().encode('ascii')
+            if isinstance(val, dict):
+                clba, csz = build_dir(val, my_lba, use_joliet)
+                recs.append(_iso_dir_record(nb, clba, csz, True))
+            else:
+                flba, fsz = alloc_file(val)
+                recs.append(_iso_dir_record(nb, flba, fsz, False))
+        sectors[my_lba][:] = _pack_dir_sector(recs)
+        return my_lba, 2048
+
+    root_pvd_lba, root_pvd_sz = build_dir(tree, 0, False)
+    if joliet:
+        root_svd_lba, root_svd_sz = build_dir(tree, 0, True)
+
+    # PVD at LBA 16
+    pvd = sectors[16]
+    pvd[0] = 1
+    pvd[1:6] = b'CD001'
+    pvd[6] = 1
+    pvd[40:72] = b'SWGB_PLAY'.ljust(32, b' ')
+    pvd[156 : 156 + 34] = _iso_dir_record(b'\x00', root_pvd_lba, root_pvd_sz, True)
+
+    if joliet:
+        svd = sectors[17]
+        svd[0] = 2
+        svd[1:6] = b'CD001'
+        svd[6] = 1
+        svd[88:91] = b'%/E'
+        svd[156 : 156 + 34] = _iso_dir_record(b'\x00', root_svd_lba, root_svd_sz, True)
+        term_lba = 18
+    else:
+        term_lba = 17
+
+    sectors[term_lba][0] = 0xFF
+    sectors[term_lba][1:6] = b'CD001'
+    sectors[term_lba][6] = 1
+    return b''.join(sectors)
+
+
+def _iso_to_mode1_bin(iso_bytes):
+    """Wrap 2048-byte ISO sectors into 2352-byte raw Mode-1 BIN sectors."""
+    out = bytearray()
+    sync = b'\x00' + b'\xFF' * 10 + b'\x00'
+    for off in range(0, len(iso_bytes), 2048):
+        sec = bytearray(2352)
+        sec[0:12] = sync
+        sec[15] = 1  # Mode 1
+        sec[16 : 16 + 2048] = iso_bytes[off : off + 2048]
+        out.extend(sec)
+    # Append 2 dummy audio sectors for Track 2
+    out.extend(b'\x00' * (2352 * 2))
+    return bytes(out)
+
+
+def _make_synthetic_is6_cab(entries):
+    """Build a synthetic InstallShield v6 (data1.hdr + data1.cab) pair.
+
+    `entries`: list of (dir_name, file_name, payload_bytes, compress_bool).
+    """
+    # Unique directories
+    dirs = []
+    dir_idx_map = {}
+    for d, _, _, _ in entries:
+        if d not in dir_idx_map:
+            dir_idx_map[d] = len(dirs)
+            dirs.append(d)
+
+    # Build data1.cab payload
+    cab = bytearray(0x200)
+    struct.pack_into('<I', cab, 0, 0x28635349)   # "ISc("
+    struct.pack_into('<I', cab, 4, 0x01006004)   # IS 6
+
+    file_records = []
+    for d, fn, payload, do_comp in entries:
+        data_off = len(cab)
+        if do_comp:
+            co = zlib.compressobj(level=6, method=zlib.DEFLATED, wbits=-15)
+            comp = co.compress(payload) + co.flush()
+            chunked = struct.pack('<H', len(comp)) + comp
+            cab.extend(chunked)
+            flags = 0x0004
+            comp_sz = len(chunked)
+        else:
+            cab.extend(payload)
+            flags = 0x0000
+            comp_sz = len(payload)
+        file_records.append((dir_idx_map[d], fn, flags, len(payload), comp_sz, data_off))
+
+    # Build file table: [dir_offsets][file_descriptors (0x57 each)][strings]
+    ft_off2 = len(dirs) * 4
+    strings_start = ft_off2 + len(file_records) * 0x57
+    str_blob = bytearray()
+    dir_offs = []
+    for d in dirs:
+        dir_offs.append(strings_start + len(str_blob))
+        str_blob.extend(d.encode('ascii') + b'\x00')
+    name_offs = []
+    for _, fn, _, _, _, _ in file_records:
+        name_offs.append(strings_start + len(str_blob))
+        str_blob.extend(fn.encode('ascii') + b'\x00')
+
+    ft = bytearray()
+    for do in dir_offs:
+        ft.extend(struct.pack('<I', do))
+    for idx, (didx, _, flags, exp_sz, comp_sz, data_off) in enumerate(file_records):
+        rec = bytearray(0x57)
+        struct.pack_into('<H', rec, 0x00, flags)
+        struct.pack_into('<Q', rec, 0x02, exp_sz)
+        struct.pack_into('<Q', rec, 0x0A, comp_sz)
+        struct.pack_into('<Q', rec, 0x12, data_off)
+        struct.pack_into('<I', rec, 0x3A, name_offs[idx])
+        struct.pack_into('<H', rec, 0x3E, didx)
+        struct.pack_into('<H', rec, 0x55, 1)  # volume 1 -> data1.cab
+        ft.extend(rec)
+    ft.extend(str_blob)
+
+    # Build data1.hdr
+    cab_desc_off = 0x200
+    ft_rel = 0x80
+    hdr = bytearray(cab_desc_off + ft_rel + len(ft))
+    struct.pack_into('<I', hdr, 0, 0x28635349)
+    struct.pack_into('<I', hdr, 4, 0x01006004)
+    struct.pack_into('<I', hdr, 12, cab_desc_off)
+    struct.pack_into('<I', hdr, 16, ft_rel + len(ft))
+
+    struct.pack_into('<I', hdr, cab_desc_off + 0x0C, ft_rel)
+    struct.pack_into('<I', hdr, cab_desc_off + 0x14, len(ft))
+    struct.pack_into('<I', hdr, cab_desc_off + 0x1C, len(dirs))
+    struct.pack_into('<I', hdr, cab_desc_off + 0x28, len(file_records))
+    struct.pack_into('<I', hdr, cab_desc_off + 0x2C, ft_off2)
+    hdr[cab_desc_off + ft_rel :] = ft
+    return bytes(hdr), bytes(cab)
+
+
+def test_c_host_assets_selftest(tmp_path):
+    cc = shutil.which('gcc') or shutil.which('cc')
+    if not cc:
+        pytest.skip('no C compiler on PATH')
+    exe = tmp_path / 'test_host_assets'
+    cmd = [
+        cc, '-O1', '-Wall', '-Wextra', '-Werror',
+        '-I' + HOST_DIR,
+        os.path.join(REPO_ROOT, 'tests', 'test_host_assets.c'),
+        os.path.join(HOST_DIR, 'ogb_inflate.c'),
+        os.path.join(HOST_DIR, 'ogb_config.c'),
+        os.path.join(HOST_DIR, 'ogb_assets.c'),
+        '-o', str(exe),
+    ]
+    subprocess.run(cmd, check=True)
+    res = subprocess.run([str(exe), str(tmp_path / 'work')], capture_output=True, text=True, check=True)
+    assert 'test_host_assets: OK' in res.stdout
+
+
+def _has_sdl2_ttf():
+    try:
+        subprocess.run(['pkg-config', '--exists', 'sdl2', 'SDL2_ttf'], check=True)
+        return True
+    except (OSError, subprocess.CalledProcessError):
+        return False
+
+
+@pytest.mark.skipif(not _has_sdl2_ttf(), reason='SDL2 + SDL2_ttf dev packages not installed')
+def test_build_launcher_iso_cab_and_gui_smoke(tmp_path):
+    out_dir = tmp_path / 'build'
+    pkg_tgz = tmp_path / 'ogb-launcher-test.tar.gz'
+    pkg_zip = tmp_path / 'ogb-launcher-test.zip'
+    launcher = build_launcher.build_launcher(
+        target='auto',
+        outdir=str(out_dir),
+        package_path=str(pkg_tgz),
+    )
+    assert os.path.isfile(launcher)
+
+    # Also test .zip packaging & audit that archive contains zero game files
+    build_launcher.package_release(str(pkg_zip), REPO_ROOT, launcher, ())
+    with tarfile.open(pkg_tgz, 'r:gz') as tf:
+        names = tf.getnames()
+    assert any(n.endswith('/ogb-launcher') or n.endswith('/ogb-launcher.exe') for n in names)
+    assert any(n.endswith('/NOTICE') for n in names)
+    assert any(n.endswith('/tools/build_game.py') for n in names)
+    assert not any(n.lower().endswith(('.dat', '.drs', '.ogg', '.iso')) for n in names)
+    with zipfile.ZipFile(pkg_zip, 'r') as zf:
+        znames = zf.namelist()
+    assert any(n.endswith('/LICENSE') for n in znames)
+
+    cfg_path = tmp_path / 'cfg.ini'
+    env = dict(os.environ)
+    env['OGB_CONFIG'] = str(cfg_path)
+
+    # 1. Synthetic Joliet ISO import
+    genie_bytes = b'SYNTHETIC-GENIE-DATA-' * 200
+    pe_bytes = _make_synthetic_pe(0x3C03FD69, b'.text')
+    iso_bytes = _make_synthetic_iso({
+        'Game/Data/GENIE.DAT': genie_bytes,
+        'Game/language.dll': b'SYNTH-LANG-DLL',
+        'Game/Sound/click.wav': b'RIFF....WAVE',
+        'Game/Battlegrounds.exe': pe_bytes,
+    }, joliet=True)
+    iso_path = tmp_path / 'retail_cd1.iso'
+    iso_path.write_bytes(iso_bytes)
+
+    dest1 = tmp_path / 'imported_iso'
+    subprocess.run([
+        launcher, '--config', str(cfg_path),
+        '--import-iso', str(iso_path), '--dest', str(dest1),
+    ], check=True, env=env)
+    assert (dest1 / 'Data' / 'GENIE.DAT').read_bytes() == genie_bytes
+    assert (dest1 / 'Battlegrounds.exe').read_bytes() == pe_bytes
+
+    # Verify --inspect reports Ready (v1.1 unwrapped)
+    insp = subprocess.run([
+        launcher, '--config', str(cfg_path), '--inspect', str(dest1),
+    ], capture_output=True, text=True, check=True, env=env)
+    assert 'base_data:    yes' in insp.stdout
+    assert 'Ready (v1.1 unwrapped)' in insp.stdout
+
+    # 2. Synthetic raw 2352-byte Mode-1 BIN + CUE (with Track 2 Red Book AUDIO!)
+    bin_path = tmp_path / 'swgb_play.bin'
+    cue_path = tmp_path / 'swgb_play.cue'
+    bin_path.write_bytes(_iso_to_mode1_bin(iso_bytes))
+    cue_path.write_text(
+        'FILE "swgb_play.bin" BINARY\n'
+        '  TRACK 01 MODE1/2352\n'
+        '    INDEX 01 00:00:00\n'
+        '  TRACK 02 AUDIO\n'
+        '    INDEX 01 00:01:00\n'
+    )
+    dest2 = tmp_path / 'imported_cue'
+    res_cue = subprocess.run([
+        launcher, '--config', str(cfg_path),
+        '--import-iso', str(cue_path), '--dest', str(dest2),
+    ], capture_output=True, text=True, check=True, env=env)
+    assert (dest2 / 'Data' / 'GENIE.DAT').read_bytes() == genie_bytes
+    assert 'CD-Audio CUE:' in res_cue.stdout
+    assert f'cd_cue={cue_path}' in cfg_path.read_text()
+
+    # 3. Synthetic InstallShield v6 CAB embedded inside a retail ISO!
+    cc_payload = b'SYNTHETIC-CLONE-CAMPAIGNS-DATA-' * 300
+    hdr_bytes, cab_bytes = _make_synthetic_is6_cab([
+        ('Game\\Data', 'GENIE.DAT', genie_bytes, True),
+        ('Game\\Data', 'genie_x1.dat', cc_payload, True),
+        ('Game', 'language.dll', b'LANG-BASE', False),
+        ('Game', 'language_x1.dll', b'LANG-CC', True),
+        ('Game', 'Battlegrounds.exe', pe_bytes, True),
+    ])
+    cab_iso = _make_synthetic_iso({
+        'Setup/data1.hdr': hdr_bytes,
+        'Setup/data1.cab': cab_bytes,
+    }, joliet=True)
+    cab_iso_path = tmp_path / 'retail_is6.iso'
+    cab_iso_path.write_bytes(cab_iso)
+
+    dest3 = tmp_path / 'imported_is6'
+    subprocess.run([
+        launcher, '--config', str(cfg_path),
+        '--import-iso', str(cab_iso_path), '--dest', str(dest3),
+    ], check=True, env=env)
+    assert (dest3 / 'Data' / 'GENIE.DAT').read_bytes() == genie_bytes
+    assert (dest3 / 'Data' / 'genie_x1.dat').read_bytes() == cc_payload
+    assert (dest3 / 'Battlegrounds.exe').read_bytes() == pe_bytes
+
+    # 4. Headless GUI dump smoke test
+    ppm = tmp_path / 'launcher_ui.ppm'
+    subprocess.run([
+        launcher, '--config', str(cfg_path),
+        '--game-dir', str(dest3),
+        '--dump-ui', str(ppm),
+    ], check=True, env=env)
+    raw = ppm.read_bytes()
+    assert raw.startswith(b'P6\n920 660\n255\n')
+    assert len(raw) > 920 * 660 * 3
+
+
+def test_launcher_toolchain_resolution():
+    tc = build_launcher.resolve_launcher_toolchain('win64', host_platform='linux', probe_sdl=False)
+    assert tc['exe_ext'] == '.exe'
+    assert '-lcomdlg32' in tc['sys_libs']
+    assert '-lole32' in tc['sys_libs']
+    assert '-lshell32' in tc['sys_libs']
+    assert '-DSDL_MAIN_HANDLED' in tc['cflags']

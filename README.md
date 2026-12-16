@@ -62,9 +62,17 @@ in one command from your own copies and running natively on **Linux (64-bit and
   - **LAN Multiplayer:** real TCP/IP DirectPlay 4 provider (`dplayx.c`)
     verified across two instances hosting, discovering, chatting in lobby, and
     playing a synced 2-player LAN match.
+  - **GUI Setup, Retail Folder / ISO Importer & Clean-Room Launcher:**
+    standalone `ogb-launcher` (`ogb-launcher.exe` on Windows) plus a built-in
+    first-run GUI picker in `swgb` / `swgb.exe` lets you select a Steam/GOG/
+    retail install folder or import a retail `.iso` / `.bin`+`.cue` (ISO9660 +
+    Joliet, Mode-1/Mode-2 BIN/CUE with Red Book CD-Audio, and pure-C
+    InstallShield v5/v6/v7 CAB extraction), verify executable DRM/timestamps,
+    build locally, and launch.
   - **Testing & CI:** 24/24 `win32hle` selftests pass on Linux 32-bit, Linux
-    64-bit, and Windows 64-bit; 61 synthetic pytest checks pass in this
-    repository; GitHub Actions runs tests and `audit_repo.py` automatically.
+    64-bit, and Windows 64-bit; 64 synthetic Python and C tests pass in this
+    repository; GitHub Actions runs Linux and Windows tests and `audit_repo.py`
+    automatically.
 
 The full plan is in [docs/roadmap.md](docs/roadmap.md).
 
@@ -116,6 +124,25 @@ branch), and your own unwrapped PC v1.1 executable(s).
   `build_game.py` has a `macos` target, but no Mac build has been made or
   run yet: Linux (32- and 64-bit) and native Windows 11 are the tested
   platforms.
+
+### Clean-room GUI Launcher & Asset/ISO Importer (`ogb-launcher`)
+
+Public binary releases ship **only** the clean-room `ogb-launcher` (`ogb-launcher.exe` on Windows) and the source tools — never pre-lifted game binaries. Build or package it yourself with zero game files or `pcrecomp` checkout needed:
+
+```sh
+# Build standalone GUI launcher for the current host
+python -I tools/build_launcher.py -o build
+
+# Build and package a clean-room release archive (.tar.gz or .zip)
+python -I tools/build_launcher.py --package build/ogb-launcher-linux-x86_64.tar.gz -o build
+```
+
+Launch `build/bin/<target>/ogb-launcher` (or `ogb-launcher.exe`) to:
+- **Select your retail / Steam / GOG install folder** (auto-detects `Game/`, validates `Data/GENIE.DAT`, `Data/genie_x1.dat`, `language*.dll`, `Sound/`, `MUSIC/`, and checks PE timestamps / SteamStub `.bind` DRM).
+- **Import from a retail `.iso` or `.bin`+`.cue` disc image**: reads ISO9660/Joliet (2048-byte ISO and 2352-byte Mode-1 / Mode-2 XA BIN/CUE), extracts embedded InstallShield v5/v6/v7 `data1.hdr`/`data1.cab` archives cleanly in pure C, stages assets into your user data folder, and remembers Red Book CD-Audio `.cue` sheets for `HLE_CDAUDIO_PATH`.
+- **Build & Play**: invokes `tools/build_game.py` locally against your unwrapped v1.1 exes and launches Base Game or Clone Campaigns with saved display and LAN multiplayer settings.
+
+CLI helpers are built into the same binary: `--inspect <dir>`, `--import-iso <iso|cue|bin> --dest <dir>`, and `--import-folder <src> --dest <dir>`.
 
 ### One-command build
 
@@ -191,9 +218,7 @@ wrapped exes with your unwrapped v1.1 executables):
   History/
 ```
 
-Run the built binary from `<game-dir>` (on Windows, keep `SDL2.dll` and
-`SDL2_ttf.dll` beside `swgb.exe` / `swgb_cc.exe`, which `tools/build_game.py`
-stages automatically when `--sdl2-prefix` / `--sdl2-ttf-prefix` are passed):
+Run the built binary directly — double-clicking `swgb` / `swgb.exe` (or `swgb_cc` / `swgb_cc.exe`) with no arguments opens the saved install or the built-in **GUI Asset & ISO Setup** dialog to pick your retail folder or `.iso` / `.bin`+`.cue`. You can also launch from `<game-dir>` on the CLI (on Windows, keep `SDL2.dll` and `SDL2_ttf.dll` beside `swgb.exe` / `swgb_cc.exe`, which `tools/build_game.py` stages automatically when `--sdl2-prefix` / `--sdl2-ttf-prefix` are passed):
 
 ```sh
 cd /path/to/writable-swgb-copy
@@ -202,6 +227,8 @@ cd /path/to/writable-swgb-copy
 
 Useful `swgb` / `swgb_cc` host options (`host/swgb_host.c`):
 
+- `--setup`: open the built-in GUI retail folder / ISO picker before launching.
+- `--game-dir <dir>`: launch using the specified `Game/` directory.
 - `--fullscreen`: start fullscreen (default is windowed).
 - `--no-confine`: disable mouse confinement in windowed mode.
 - `--cursor <auto|game|system>`: cursor display policy (default `auto`).
@@ -295,7 +322,9 @@ the end.
 | `tools/build_game.py` | One-command build driver: names (optional), lift, glue, parallel compile and link for Linux, Windows and macOS. |
 | `tools/lift_game.py` | Path-free lift driver wrapping `disasm32.py` and `drive32.lift_image`. |
 | `tools/gen_glue.py` | Generates `recomp_funcs.h` and `recomp_dispatch.c`, drops conflicting fragment names, and applies recovered identifiers. |
-| `host/swgb_host.c` | Playable SDL2 windowed/fullscreen and deterministic scripted-input host for `win32hle`. |
+| `tools/build_launcher.py` | Builds and packages the clean-room standalone GUI launcher & retail folder/ISO importer (`ogb-launcher`). |
+| `host/ogb_launcher.c` | Standalone clean-room GUI Launcher, Retail Folder / ISO / BIN+CUE / InstallShield CAB Importer, and local builder. |
+| `host/swgb_host.c` | Playable SDL2 windowed/fullscreen host with built-in first-run GUI asset/ISO picker and deterministic scripted-input mode. |
 | `tools/build_names.py` | Runs the whole name-recovery pipeline and checks the inputs first. |
 | `tools/pc_pair.py` | Pairs two PC builds' functions (address-masked instruction hashes, link order, call graph, gaps) and compares and carries their names. |
 | `tools/merge_pc_names.py` | Writes one name table per exe, with confidence and evidence. |

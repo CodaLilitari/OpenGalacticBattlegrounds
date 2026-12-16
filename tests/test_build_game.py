@@ -108,14 +108,14 @@ def test_windows_sdl_flag_filter_and_toolchain(tmp_path):
     assert '-DRECOMP_MEM_BASE=0x100000000000ull' in tc['hle_cflags']
     assert '-DSDL_MAIN_HANDLED' in tc['hle_cflags']
     assert '-Wl,--stack,8388608' in tc['link_flags']
-    for req_lib in ('-lm', '-lws2_32', '-lwinmm'):
+    for req_lib in ('-lm', '-lws2_32', '-lwinmm', '-lcomdlg32', '-lole32', '-lshell32', '-luuid'):
         assert req_lib in tc['sys_libs']
     assert any(p.endswith('win/posix.c') or p.endswith('win\\posix.c') for p in tc['extra_hle_sources'])
     assert sorted(os.path.basename(d) for d in tc['runtime_dlls']) == ['SDL2.dll', 'SDL2_ttf.dll']
 
     tc_win_native = build_game.resolve_toolchain('win64', str(pr), host_platform='msys', probe_sdl=False)
     assert tc_win_native['cc'] == 'gcc'
-    for req_lib in ('-lpthread', '-lm', '-lws2_32', '-lwinmm'):
+    for req_lib in ('-lpthread', '-lm', '-lws2_32', '-lwinmm', '-lcomdlg32', '-lole32', '-lshell32', '-luuid'):
         assert req_lib in tc_win_native['sys_libs']
 
     tc32 = build_game.resolve_toolchain('linux32', str(pr), probe_sdl=False)
