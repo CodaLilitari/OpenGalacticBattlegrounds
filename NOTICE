@@ -12,6 +12,11 @@ OpenGalacticBattlegrounds is developed by Andrei Kiralv with AI collaborators, c
     synthetic tests; the r10 tables reproduced from local copies), the
     first-lift survey and the main-menu run, tools and documentation
 
+  Vespera (Antigravity, Google DeepMind) — playable native builds of both
+    Galactic Battlegrounds and Clone Campaigns on Linux and Windows (SDL2
+    host, path-free lift/glue and one-command build pipeline, synthetic
+    tests, CI, documentation, and the runtime/lifter work in the fork)
+
 These credits are attribution notices under Section 4(d) of the Apache License,
 Version 2.0, and are covered by the OpenGalacticBattlegrounds AI Attribution Addendum
 (LICENSE-ADDENDUM.md).
