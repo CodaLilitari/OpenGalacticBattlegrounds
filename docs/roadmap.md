@@ -86,8 +86,9 @@ whose CodeWarrior traceback tables name 8,359 and 8,281 functions.
       error-exit handling, and path-free `tools/lift_game.py` and
       `tools/gen_glue.py` with synthetic tests.
 - [x] **Build, packaging, CI and docs.** One-command `tools/build_game.py`
-      producing `swgb` and `swgb_cc` across `linux64`, `linux32`, `win64`, and
-      `macos`, 24/24 `win32hle` selftests across Linux and Windows, GitHub
+      producing `swgb` and `swgb_cc` for `linux64`, `linux32` and `win64`, all
+      six built and run (a `macos` target exists but has not been built or
+      run), 24/24 `win32hle` selftests across Linux and Windows, GitHub
       Actions CI in both repos, and up-to-date Build/Play docs.
 
 ## Later

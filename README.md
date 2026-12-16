@@ -113,6 +113,9 @@ branch), and your own unwrapped PC v1.1 executable(s).
   ```sh
   brew install sdl2 sdl2_ttf pkg-config
   ```
+  `build_game.py` has a `macos` target, but no Mac build has been made or
+  run yet: Linux (32- and 64-bit) and native Windows 11 are the tested
+  platforms.
 
 ### One-command build
 
