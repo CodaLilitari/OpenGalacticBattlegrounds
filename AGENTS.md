@@ -1,4 +1,4 @@
-# Working on OpenSWGB
+# Working on OpenGalacticBattlegrounds
 
 Notes for anyone, human or AI, who works in this repository.
 

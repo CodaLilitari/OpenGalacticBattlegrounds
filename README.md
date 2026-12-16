@@ -1,4 +1,4 @@
-# OpenSWGB
+# OpenGalacticBattlegrounds
 
 Our own recompilation of **Star Wars: Galactic Battlegrounds** (LucasArts, 2001)
 and its expansion **Clone Campaigns** (2002). The aim is to run them natively on
@@ -91,10 +91,10 @@ Tests use synthetic data only: `python -I -m pytest tests`.
 
 ## Credits and license
 
-OpenSWGB is developed by Andrei Kiralv with AI collaborators, credited by name
+OpenGalacticBattlegrounds is developed by Andrei Kiralv with AI collaborators, credited by name
 in [NOTICE](NOTICE). It's licensed under the
 [Apache License 2.0](LICENSE) with the
-[OpenSWGB AI Attribution Addendum](LICENSE-ADDENDUM.md), which asks anyone
+[OpenGalacticBattlegrounds AI Attribution Addendum](LICENSE-ADDENDUM.md), which asks anyone
 redistributing it to keep those credits.
 
 Star Wars: Galactic Battlegrounds was developed and published by LucasArts. This

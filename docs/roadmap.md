@@ -2,7 +2,7 @@
 
 ## North star
 
-OpenSWGB is our own recompilation of Star Wars: Galactic Battlegrounds and
+OpenGalacticBattlegrounds is our own recompilation of Star Wars: Galactic Battlegrounds and
 Clone Campaigns. It starts on our [pcrecomp fork](https://github.com/CodaLilitari/pcrecomp),
 a 32-bit host, but it isn't tied to it: the longer-term aim is our own lifter on
 a 64-bit host. Lifted code then gets replaced, piece by piece, with readable C

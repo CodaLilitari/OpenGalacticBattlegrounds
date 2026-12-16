@@ -1,14 +1,14 @@
-OpenSWGB
+OpenGalacticBattlegrounds
 Copyright 2026 Andrei Kiralv
 
-OpenSWGB is developed by Andrei Kiralv with AI collaborators, credited by name:
+OpenGalacticBattlegrounds is developed by Andrei Kiralv with AI collaborators, credited by name:
 
   Red (Claude, by Anthropic) — function-name recovery from the Mac builds
     (PEF reader, traceback names, Mac-to-PC matching), pairing of the two PC
     builds, build and data surveys, tools and documentation
 
 These credits are attribution notices under Section 4(d) of the Apache License,
-Version 2.0, and are covered by the OpenSWGB AI Attribution Addendum
+Version 2.0, and are covered by the OpenGalacticBattlegrounds AI Attribution Addendum
 (LICENSE-ADDENDUM.md).
 
 Star Wars: Galactic Battlegrounds was developed and published by LucasArts in
