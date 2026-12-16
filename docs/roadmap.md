@@ -57,14 +57,15 @@ whose CodeWarrior traceback tables name 8,359 and 8,281 functions.
       (`host/swgb_host.c`), mouse hover/click/double-click, keyboard input and
       Win32 Edit control rendering, virtual CD-ROM (`SWGB_PLAY`), and CP1252
       text verified across every menu screen on Linux and Windows.
-- [ ] **In-game rendering and simulation.**
+- [x] **In-game rendering and simulation.**
       - [x] Random-map skirmish rendering (`THIS_COD` blitters, terrain, units,
             buildings, fog-of-war, HUD, and clickable minimap), mouse/keyboard
             unit commands, authentic game speed, mid-match `.gax` Save/Load
             round-trip, Campaign briefings and missions, and Scenario Editor
             (paint, place, save `.scx`, playtest).
-      - [ ] Complete a full single-player skirmish against the AI to Victory or
-            Defeat and the post-game summary screen (in progress).
+      - [x] Full single-player skirmish against the AI played through
+            end-of-game Victory/Defeat and the post-game Achievements summary
+            screen, returning cleanly to the Main Menu.
 - [x] **Audio and music.** DirectSound SFX with resampling and bus gains,
       clean-room pure-C Ogg Vorbis I streaming decoder and MCI CD-Audio
       (`MUSIC/TrackNN.ogg`, `.wav`, BIN/CUE), live WinMM Options volume
@@ -79,10 +80,11 @@ whose CodeWarrior traceback tables name 8,359 and 8,281 functions.
       lobby chat, and synced 2-player LAN gameplay verified between two
       instances.
 - [x] **Lifter and runtime robustness.** Protected-mode `fnstenv`/`fldenv`,
-      general shared-epilogue unwinding, coroutine stack save/restore for
-      `>64 KB` streaming `GENIE.DAT` reads, portable guest SEH in `win32hle`
-      (`seh.c`), clean error-exit handling, and path-free `tools/lift_game.py`
-      and `tools/gen_glue.py` with synthetic tests.
+      general shared-epilogue unwinding, `.rdata` vtable protection in
+      `disasm32.py`, coroutine stack save/restore for `>64 KB` streaming
+      `GENIE.DAT` reads, portable guest SEH in `win32hle` (`seh.c`), clean
+      error-exit handling, and path-free `tools/lift_game.py` and
+      `tools/gen_glue.py` with synthetic tests.
 - [x] **Build, packaging, CI and docs.** One-command `tools/build_game.py`
       producing `swgb` and `swgb_cc` across `linux64`, `linux32`, `win64`, and
       `macos`, 24/24 `win32hle` selftests across Linux and Windows, GitHub

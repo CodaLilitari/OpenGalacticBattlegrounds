@@ -39,18 +39,19 @@ in one command from your own copies and running natively on **Linux (64-bit and
   `battlegrounds_x1.exe` (9,766 lifted functions, 0 errors) lift cleanly with
   [our pcrecomp fork](https://github.com/CodaLilitari/pcrecomp) (`pef-tools`
   branch) using general lifter/runtime fixes (x87 `fnstenv`/`fldenv`, general
-  shared-epilogue unwinding, coroutine stack save/restore for `GENIE.DAT`
-  streaming reads, portable guest SEH, and CP1252 text) with zero per-game
-  hacks:
+  shared-epilogue unwinding, `.rdata` vtable protection, coroutine stack
+  save/restore for `GENIE.DAT` streaming reads, portable guest SEH, and
+  CP1252 text) with zero per-game hacks:
   - **Menus & input:** interactive SDL2 windowed and fullscreen modes, mouse
     hover/clicks/double-clicks, keyboard typing in Win32 Edit controls, virtual
     CD-ROM (`SWGB_PLAY`), and all menu screens verified.
   - **In-game, Save/Load, Campaigns & Scenario Editor:** isometric terrain,
     units, buildings, fog-of-war, working minimap with click-to-jump,
-    authentic simulation speed, mid-match `.gax` Save/Load round-trips,
-    Campaign briefings and live missions, and Scenario Editor creation/saving/
-    playtesting verified (full end-to-end single-player skirmish-to-Victory
-    verification is finishing now).
+    authentic simulation speed, full single-player skirmishes played through
+    end-of-game Victory/Defeat and the post-game Achievements summary screen
+    (returning cleanly to the Main Menu), mid-match `.gax` Save/Load
+    round-trips, Campaign briefings and live missions, and Scenario Editor
+    creation/saving/playtesting all verified.
   - **Audio & video:** DirectSound SFX, clean-room pure-C Ogg Vorbis I
     streaming music via MCI CD-Audio (`MUSIC/TrackNN.ogg`, `TrackNN.wav`, or
     BIN/CUE), working Options Sound/Music mixer sliders, and clean AVI intro
