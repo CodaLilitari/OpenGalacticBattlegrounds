@@ -555,6 +555,7 @@ int main(int argc, char **argv) {
     }
 
     recomp_host_init();
+    int is_cc = 0;
     {
         char gdir[1024];
         snprintf(gdir, sizeof gdir, "%s", exe);
@@ -562,9 +563,10 @@ int main(int argc, char **argv) {
         char *bs = strrchr(gdir, '\\');
         if (bs && (!sl || bs > sl)) sl = bs;
         const char *base = sl ? sl + 1 : exe;
+        is_cc = (strstr(base, "_x1") || strstr(base, "_X1")) ? 1 : 0;
         if (sl) *sl = 0; else snprintf(gdir, sizeof gdir, ".");
-        const char *lbl = cd_label;
-        if (!lbl) lbl = (strstr(base, "_x1") || strstr(base, "_X1")) ? "SWGB_CC" : "SWGB_PLAY";
+        /* Both Battlegrounds.exe and battlegrounds_x1.exe check volume label "SWGB_PLAY". */
+        const char *lbl = cd_label ? cd_label : "SWGB_PLAY";
         if (*lbl) hle_set_cdrom('D', gdir, lbl);
     }
     if (reg_path) hle_reg_load(reg_path);
@@ -575,7 +577,10 @@ int main(int argc, char **argv) {
     if (g_trace_input) hle_proc_hook = on_proc_msg;
     if (!confine) hle_screen_confine(0);
 
-    if (hle_screen_open("Star Wars: Galactic Battlegrounds", fullscreen, headless) != 0) {
+    const char *win_title = is_cc
+        ? "Star Wars: Galactic Battlegrounds: Clone Campaigns"
+        : "Star Wars: Galactic Battlegrounds";
+    if (hle_screen_open(win_title, fullscreen, headless) != 0) {
         fprintf(stderr, "[host] hle_screen_open failed\n");
         return 1;
     }

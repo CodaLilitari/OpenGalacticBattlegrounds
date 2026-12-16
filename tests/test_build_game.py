@@ -259,3 +259,54 @@ def test_cli_dry_run_with_synthetic_pe(tmp_path):
     )
     assert bad.returncode != 0
     assert 'wrapped' in bad.stderr.lower()
+
+
+def test_cli_dry_run_cc_variant_with_synthetic_pe(tmp_path):
+    pr = _make_fake_pcrecomp(tmp_path / 'pr', with_eh=True)
+    cc_exe = _make_synthetic_pe(tmp_path / 'battlegrounds_x1.exe', 0x3CF57142)
+    cc_names = tmp_path / 'merged_cc.json'
+    cc_names.write_text('{}')
+    cc_frags = tmp_path / 'cc_frags.tsv'
+    cc_frags.write_text('')
+    host = tmp_path / 'swgb_host.c'
+    host.write_text('int main(void) { return 0; }\n')
+    out = tmp_path / 'build_cc'
+
+    script = os.path.abspath(build_game.__file__)
+    res = subprocess.run(
+        [sys.executable, '-I', script,
+         '--pcrecomp', str(pr),
+         '--cc-exe', str(cc_exe),
+         '--cc-names', str(cc_names),
+         '--cc-fragments', str(cc_frags),
+         '--host', str(host),
+         '--target', 'linux32',
+         '-o', str(out),
+         '--dry-run'],
+        capture_output=True, text=True, check=True,
+    )
+    payload = json.loads(res.stdout)
+    assert payload['plan']['target'] == 'linux32'
+    assert len(payload['plan']['variants']) == 1
+    v = payload['plan']['variants'][0]
+    assert v['tag'] == 'cc'
+    assert v['names'] == str(cc_names)
+    assert v['fragments'] == str(cc_frags)
+    assert v['output_bin'] == str(out / 'bin' / 'linux32' / 'swgb_cc')
+    assert not out.exists()
+
+    # SteamStub-wrapped Clone Campaigns PE is rejected cleanly
+    wrapped_cc = _make_synthetic_pe(tmp_path / 'wrapped_x1.exe', 0x3CF57142, section_name=b'.bind\0\0\0')
+    bad = subprocess.run(
+        [sys.executable, '-I', script,
+         '--pcrecomp', str(pr),
+         '--cc-exe', str(wrapped_cc),
+         '--host', str(host),
+         '--target', 'linux64',
+         '-o', str(out),
+         '--dry-run'],
+        capture_output=True, text=True,
+    )
+    assert bad.returncode != 0
+    assert 'wrapped' in bad.stderr.lower()
+
