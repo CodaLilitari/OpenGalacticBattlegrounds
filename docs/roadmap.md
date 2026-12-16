@@ -39,9 +39,15 @@ whose CodeWarrior traceback tables name 8,359 and 8,281 functions.
 
 ## Goal 2: a first lift
 
-Lift `Battlegrounds.exe` with the pcrecomp fork, build it, and run it headless
-to the main menu under pcrecomp's own Win32 layer on Linux. The generated C
-uses the names from Goal 1.
+- [x] Lift `Battlegrounds.exe` with the pcrecomp fork, build it, and run it
+      headless to the main menu under pcrecomp's own Win32 layer on Linux.
+      The generated C uses the names from Goal 1. Done 15 Dec 2026: the
+      lift is clean (9,736 functions, no errors), and a headless run
+      against our own Steam data draws the main menu at 800x600 and keeps
+      running. What it needed from the fork's Win32 layer - a local
+      DirectPlay session, a served file version for its DLLs, and a handful
+      of single calls - is on the fork's pef-tools branch. Past the menu
+      (input, starting a game) is still to come.
 
 ## Later
 

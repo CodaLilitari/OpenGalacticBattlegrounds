@@ -31,9 +31,12 @@ Early. There's no playable build yet.
   with a confidence level and the evidence behind it. Two measurements put
   the error rate before fixes at about 1 name in 75. Details:
   [docs/name-recovery.md](docs/name-recovery.md).
-- **First lift (Goal 2, next).** Lift `Battlegrounds.exe` with
-  [our pcrecomp fork](https://github.com/CodaLilitari/pcrecomp) and run it
-  headless to the main menu, with the recovered names in the generated C.
+- **First lift (Goal 2, done).** `Battlegrounds.exe` lifted with
+  [our pcrecomp fork](https://github.com/CodaLilitari/pcrecomp) runs headless
+  on Linux to its main menu, with the recovered names in the generated C.
+  The Win32-layer pieces that took (a local DirectPlay, a served file
+  version and a few single calls) are on the fork's `pef-tools` branch.
+  Past the menu is next.
 
 The full plan is in [docs/roadmap.md](docs/roadmap.md).
 
