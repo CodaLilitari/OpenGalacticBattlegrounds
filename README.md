@@ -35,8 +35,9 @@ Early. There's no playable build yet.
   [our pcrecomp fork](https://github.com/CodaLilitari/pcrecomp) runs headless
   on Linux to its main menu, with the recovered names in the generated C.
   The Win32-layer pieces that took (a local DirectPlay, a served file
-  version and a few single calls) are on the fork's `pef-tools` branch.
-  Past the menu is next.
+  version, a few single calls, and GDI text on 8-bit surfaces, which the
+  menu's labels need) are on the fork's `pef-tools` branch. Past the menu
+  is next.
 
 The full plan is in [docs/roadmap.md](docs/roadmap.md).
 

@@ -46,8 +46,10 @@ whose CodeWarrior traceback tables name 8,359 and 8,281 functions.
       against our own Steam data draws the main menu at 800x600 and keeps
       running. What it needed from the fork's Win32 layer - a local
       DirectPlay session, a served file version for its DLLs, and a handful
-      of single calls - is on the fork's pef-tools branch. Past the menu
-      (input, starting a game) is still to come.
+      of single calls - is on the fork's pef-tools branch. The first menu
+      frame showed the art without its text: the layer drew GDI text only at
+      16 and 32 bits. Fixed on pef-tools (1fa1e6d); a rerun of the lift
+      confirms it. Past the menu (input, starting a game) is still to come.
 
 ## Later
 
