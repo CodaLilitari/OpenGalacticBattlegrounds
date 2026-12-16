@@ -91,9 +91,14 @@ jobs:
           set -eu
           python -I tools/build_launcher.py --target win64 -o build
           DLL_ARGS=()
+          LDD_TARGETS=(build/bin/win64/ogb-launcher.exe)
+          if [ -f /ucrt64/bin/SDL3.dll ]; then
+            DLL_ARGS+=(--extra-dll /ucrt64/bin/SDL3.dll)
+            LDD_TARGETS+=(/ucrt64/bin/SDL3.dll)
+          fi
           while IFS= read -r dll; do
             [ -f "$dll" ] && DLL_ARGS+=(--extra-dll "$dll")
-          done < <(ldd build/bin/win64/ogb-launcher.exe | awk '/\/ucrt64\/bin\// {print $3}')
+          done < <(ldd "${LDD_TARGETS[@]}" | awk '/\/ucrt64\/bin\// {print $3}' | sort -u)
           python -I tools/build_launcher.py --target win64 \
             "${DLL_ARGS[@]}" \
             --package dist/ogb-launcher-windows-x86_64.zip -o build

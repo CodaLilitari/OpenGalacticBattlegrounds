@@ -72,10 +72,11 @@ jobs:
       - name: Build and run C asset/ISO/inflate selftest
         run: |
           set -eu
+          mkdir -p build
           gcc -O1 -Wall -Wextra -Werror -Ihost \
             tests/test_host_assets.c host/ogb_inflate.c host/ogb_config.c host/ogb_assets.c \
             -o build/test_host_assets.exe
-          env -u TMPDIR ./build/test_host_assets.exe "${TEMP:-C:/Windows/Temp}/ogb_ci_test"
+          env -u TMPDIR ./build/test_host_assets.exe build/ci_test_tmp
 
       - name: Build ogb-launcher.exe and smoke test headless UI
         run: |
