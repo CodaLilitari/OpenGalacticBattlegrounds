@@ -1,0 +1,45 @@
+# Roadmap
+
+## North star
+
+OpenSWGB is our own recompilation of Star Wars: Galactic Battlegrounds and
+Clone Campaigns. It starts on our [pcrecomp fork](https://github.com/CodaLilitari/pcrecomp),
+a 32-bit host, but it isn't tied to it: the longer-term aim is our own lifter on
+a 64-bit host. Lifted code then gets replaced, piece by piece, with readable C
+under the game's own names, as OpenJKDF2 did for Jedi Knight.
+
+## Goal 1: a PC symbol map from the Mac names
+
+Inputs: the PC v1.1 exes (base and Clone Campaigns) and the Mac 1.1.1 apps,
+whose CodeWarrior traceback tables name 8,359 and 8,281 functions.
+
+- [x] **M1. PC catalog.** Function starts and extents, string and data
+      references, import calls and the call graph for both exes (pcrecomp's
+      disasm32: 7,393 and 7,422 functions).
+- [x] **M2. Mac catalog.** PEF relocations interpreted, the TOC resolved, then
+      each function's string references, calls and imports collected.
+- [x] **M3. Anchors.** Functions that share a string used nowhere else are
+      paired.
+- [ ] **M4. Spread the matches.** Call graph and source order, then pairing
+      the two PC exes and carrying names between them (done), with a
+      confidence and its evidence for every name (done). Still to do:
+      vtables, the Mac build's Win32 and DirectX stand-ins paired with the PC
+      imports, and more rounds of call-graph and order matching.
+- [ ] **M5. Outputs.** PC symbol tables (address, name, signature,
+      confidence, evidence), a Ghidra script that applies them, and JSON the
+      lift can read.
+- [ ] **M6. Checks.** Spot-check known functions, measure coverage, write a
+      report.
+
+## Goal 2: a first lift
+
+Lift `Battlegrounds.exe` with the pcrecomp fork, build it, and run it headless
+to the main menu under pcrecomp's own Win32 layer on Linux. The generated C
+uses the names from Goal 1.
+
+## Later
+
+- Clone Campaigns' exe through the same lift.
+- Replace lifted code with readable C, subsystem by subsystem, checked
+  against the original's behaviour.
+- A 64-bit host of our own.

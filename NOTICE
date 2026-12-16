@@ -1,0 +1,22 @@
+OpenSWGB
+Copyright 2026 Andrei Kiralv
+
+OpenSWGB is developed by Andrei Kiralv with AI collaborators, credited by name:
+
+  Red (Claude, by Anthropic) — function-name recovery from the Mac builds
+    (PEF reader, traceback names, Mac-to-PC matching), pairing of the two PC
+    builds, build and data surveys, tools and documentation
+
+These credits are attribution notices under Section 4(d) of the Apache License,
+Version 2.0, and are covered by the OpenSWGB AI Attribution Addendum
+(LICENSE-ADDENDUM.md).
+
+Star Wars: Galactic Battlegrounds was developed and published by LucasArts in
+2001, and its Clone Campaigns expansion in 2002. The Mac version was ported by
+Westlake Interactive and published by Aspyr. This project is not affiliated
+with or endorsed by Lucasfilm, LucasArts, Disney, Ensemble Studios, Microsoft,
+Aspyr or Westlake Interactive. It contains none of the game's files: no
+executables, data files, art, sound, music, movies or text, and no tables
+derived from them. Its code and documentation use the game's own function and
+class names where they need to identify code. All trademarks belong to their
+respective owners.

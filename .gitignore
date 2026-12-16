@@ -1,0 +1,34 @@
+# The game's files, and anything derived from them, never go in git.
+# Tool output goes in build/.
+build/
+orig/
+*.exe
+*.EXE
+*.dll
+*.DLL
+*.icd
+*.drs
+*.DRS
+*.dat
+*.DAT
+*.slp
+*.wav
+*.mp3
+*.ogg
+*.avi
+*.sit
+*.dmg
+*.iso
+*.bin
+*.cue
+*.zip
+*.7z
+*.rsrc
+pc_names_*.tsv
+*match*.tsv
+*_xrefs.json
+*_functions.json
+
+__pycache__/
+*.pyc
+.pytest_cache/

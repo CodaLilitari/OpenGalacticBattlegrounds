@@ -1,0 +1,62 @@
+# Builds
+
+## PC: Steam, *Star Wars - Galactic Battlegrounds Saga*
+
+Steam app 356500, build 1834920.
+
+| | `Battlegrounds.exe` | `battlegrounds_x1.exe` (Clone Campaigns) |
+| --- | --- | --- |
+| Size | 3,208,720 | 3,216,912 |
+| PE timestamp | `0x3C03FD69` (27 Nov 2001), FileVersion 1.10 | `0x3CF57142` (30 May 2002), FileVersion 1.1 |
+| Compiler | MSVC 6 | MSVC 6 |
+| SHA-256 | `6d500750133aadbab20bb12d6279aa9abbdf3c7b0592b7fc1189b72c88e9899a` | `bbc13b1fa05cafe824ab023e5ab4409c01ced576a071eb0e4eb93da4be748e28` |
+
+- Both exes are wrapped in Valve's SteamStub DRM (variant 3.0). A `.bind`
+  section holds the entry point, and `.text` is encrypted: entropy 8.0, with no
+  readable code or strings. Without the wrapper the exes are 2,805,760 and
+  2,813,952 bytes, the code reads as normal x86 (entropy 6.5), and the PE
+  timestamps are unchanged.
+- The base exe's timestamp is the one the US two-disc retail release's v1.1 exe
+  carries, so the code under the wrapper is that build at the same addresses.
+  Its `THIS_COD` section starts with the sprite blitters' jump tables at
+  `0x0064C300`.
+- Steam edited the Clone Campaigns exe's import table to load `WIN32.dll`
+  instead of `WINMM.dll`. That `win32.dll` is a CD-audio replacement that plays
+  the `MUSIC` folder's Ogg files.
+- Steam also installs a compatibility shim database and DirectDraw
+  compatibility keys, and turns on DirectPlay on Windows 10.
+
+## Mac: version 1.1.1 (Aspyr, 2003)
+
+Ported by Westlake Interactive, built with CodeWarrior Pro 8 as PEF (classic Mac
+OS PowerPC) apps. The version history dates 1.1.1 to September 2003.
+
+| App (data fork) | Size | SHA-256 | Named functions |
+| --- | ---: | --- | ---: |
+| `Galactic Battlegrounds` | 3,847,900 | `08971425641b4cca892acfae03a6e1ae47f90592a10755f1b56b34d36b23b3e4` | 8,359 |
+| `Clone Campaigns` | 3,863,075 | `1d320d43a6fc99fffb6c5257d23c85cf1d09f24d0a0f2e99a0e2d067cd369d14` | 8,281 |
+
+## Data: Steam against the Mac release
+
+- 21 of the 24 data files are byte-identical, including every graphics, sound,
+  interface and terrain DRS.
+- `GENIE.DAT` differs a lot. Both are format `VER 5.9`, but Steam's
+  decompresses to 4,236,072 bytes with 7 civilizations (Gaia plus the original
+  six), while the Mac base game's decompresses to 6,528,681 bytes with 9: a
+  Clone Campaigns-era data set. For the base game's original behaviour,
+  Steam's file is the reference.
+- `genie_x1.dat` is nearly the same: 6,825,674 against 6,825,729 bytes
+  decompressed, both with 9 civilizations.
+- `gamedata_x1.drs` differs in one entry, 54229: the random-map picker script,
+  where the Mac version lowers some `percent_chance` values from 5 to 4.
+- SWGB's DRS archives use a 60-byte copyright header and the type `swbg`.
+- The Mac release keeps its text in resource files (`Language`, `Language_2`,
+  `Language_3`). Steam uses `language.dll` and `language_x1.dll`.
+
+Hashes of the Steam data files that differ:
+
+```
+2a2b21ab1ae860f0385d6115b29f34fa0338df92d7ebe3fab71780311754a2d9  Data/GENIE.DAT
+9d2917c6c67e9df7af656459486f8e102406ad4a7299e7d0a85daac75c9c4b7d  Data/genie_x1.dat
+7b34f1cf872b35d0b0c921a066eebafb5b5def99021567ab25da5d87f1ea1fd6  Data/gamedata_x1.drs
+```
