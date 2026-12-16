@@ -28,9 +28,11 @@ whose CodeWarrior traceback tables name 8,359 and 8,281 functions.
       have nothing to pair with: the PC calls DirectX through COM vtables.)
 - [ ] **M5. Outputs.** PC symbol tables (address, name, signature,
       confidence, evidence), a Ghidra script that applies them, and JSON the
-      lift can read. Made locally; still to come here: the later passes
-      (vtables, AI tables, seeded rounds, fixes) in `tools/build_names.py`,
-      and the Ghidra script once it has been run.
+      lift can read. The tables and JSON are made locally by
+      `tools/build_names.py`, which now runs the later passes too (vtables,
+      AI tables, seeded rounds, library cleanup, return-check fixes, and an
+      optional hand-fix file) and reproduces the measured tables. Still to
+      come: the Ghidra script, once it has been run.
 - [x] **M6. Checks.** A return-convention check over every testable name
       and a hand check of 50 random names: about 1 name in 75 was wrong
       before the fixes they led to (see `name-recovery.md`).

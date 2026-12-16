@@ -103,6 +103,44 @@ Confidence levels:
 - **low:** a gap fill, a name carried across a looser pairing, or the two
   exes disagree (both names are listed).
 
+## The later passes
+
+Three more passes, each folded in by `tools/merge_add.py` (which also carries
+each pass's names across the pairing, and applies a correction only to a
+function bigger than a folded stub, 16 bytes):
+
+- **Vtables** (`tools/vtables.py`). Virtual calls are indirect, so the call
+  graph can't reach most virtual methods. A Mac vtable carries its class name
+  and every slot's name; a PC vtable is a bare run of code pointers, cut
+  wherever code stores it into an object. Aligned slot by slot, the first
+  pass paired 165 of the base exe's 228 PC vtables and added 699 names (711
+  in Clone Campaigns). MSVC reverses runs of adjacent overloads, folds
+  identical tiny stubs into one address, and puts a scalar deleting
+  destructor where CodeWarrior puts the destructor itself; a derived class
+  that only overrides a few slots can tie with its base, and then only the
+  slots every tied class agrees on are named.
+- **The AI script's tables** (`tools/aitables.py`). The PC build registers
+  each AI script command by name: `AIExpert::defAction("acknowledge-event",
+  2, TAAcknowledgeEvent)`. The script name maps onto the Mac build's TA*/TF*
+  function names. That named 146 more functions (145 in Clone Campaigns).
+- **Seeded rounds** (`tools/seeds.py`). The high and medium names go back
+  into the matcher as seeds, and only the names it newly finds are kept. The
+  first round added about 620 names to the base exe; the second added 28,
+  under 1%, so the rounds stop there. A second vtable pass on the bigger
+  table then paired 189 base vtables.
+
+After those passes the base exe had 5,190 names and Clone Campaigns 5,194,
+before the checks below removed the library names, the fragment names and
+the names the return check contradicts.
+
+`tools/build_names.py` now runs all of this. Rebuilt from our own copies, it
+reproduces the final tables address for address: no name added, none
+missing, and the same confidence for every name. Twenty demangled spellings
+per exe differ, all of them the fork demangler's doing — it writes plain C
+names without the leading dot the first demangler kept, writes
+function-pointer parameters in the usual `int (__cdecl *)(int)` form, and
+leaves one name (`AIExpert::loadRules`) mangled.
+
 ## Against Age of Empires II
 
 The Mac Age of Empires II Gold Edition (1.0.6, 2008, also Westlake) keeps its

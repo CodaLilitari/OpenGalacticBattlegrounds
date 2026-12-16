@@ -10,23 +10,26 @@ the game's own function names, in the spirit of
 
 Early. There's no playable build yet.
 
-- **Function names (Goal 1, in progress).** The PC exes carry no symbols. The
+- **Function names (Goal 1, done).** The PC exes carry no symbols. The
   2003 Mac release (version 1.1.1, ported by Westlake Interactive) kept the C++
   name of nearly every function in CodeWarrior's traceback tables: 8,359 in the
   base game and 8,281 in Clone Campaigns. The tools here carry those names onto
   the PC v1.1 exes by the programs' shape (shared strings, the call graph and
   source order), then pair the two PC exes with each other and carry names
-  across. Current result:
+  across. Later passes align the vtables, read the AI script's registration
+  calls, and feed the best names back into the matcher as seeds; a
+  return-convention check then corrects what it can test. Result, rebuilt
+  from our own copies by the pipeline below:
 
-  | PC exe | functions | named | share |
+  | PC exe | own functions | named | share |
   | --- | ---: | ---: | ---: |
-  | `Battlegrounds.exe` v1.1 | 7,393 | 3,584 | 48.5% |
-  | `battlegrounds_x1.exe` v1.1 | 7,422 | 3,575 | 48.2% |
+  | `Battlegrounds.exe` v1.1 | 6,522 | 5,120 | 78.5% |
+  | `battlegrounds_x1.exe` v1.1 | 6,538 | 5,118 | 78.3% |
 
-  Every name comes with a confidence level and the evidence behind it. The two
-  exes are named independently, and where both named the same function, they
-  agree on 2,546 of 2,564 (99.3%). That's a best case for accuracy, because a
-  mistake made the same way on both sides would still agree. Details:
+  (Own functions leave out the C runtime, the import thunks and the catalog
+  fragments; the tables hold 5,151 and 5,148 rows in all.) Every name comes
+  with a confidence level and the evidence behind it. Two measurements put
+  the error rate before fixes at about 1 name in 75. Details:
   [docs/name-recovery.md](docs/name-recovery.md).
 - **First lift (Goal 2, next).** Lift `Battlegrounds.exe` with
   [our pcrecomp fork](https://github.com/CodaLilitari/pcrecomp) and run it
@@ -67,14 +70,25 @@ python -I tools/build_names.py --pcrecomp ../pcrecomp \
 ```
 
 It writes `build/names/pc_names_Battlegrounds.tsv` and
-`pc_names_battlegrounds_x1.tsv`, along with the pairing between the two exes.
-`build/` is ignored by git, so keep the output there.
+`pc_names_battlegrounds_x1.tsv`, the pairing between the two exes, and
+`names_<label>.json` (plus `merged_<label>.json`, C-safe identifiers from the
+fork's `merge_names.py`) for a lift. `build/` is ignored by git, so keep the
+output there. An optional `--hand-fixes` file applies hand-checked fixes at
+the end.
 
 | Tool | What it does |
 | --- | --- |
 | `tools/build_names.py` | Runs the whole pipeline and checks the inputs first. |
 | `tools/pc_pair.py` | Pairs two PC builds' functions (address-masked instruction hashes, link order, call graph, gaps) and compares and carries their names. |
 | `tools/merge_pc_names.py` | Writes one name table per exe, with confidence and evidence. |
+| `tools/vtables.py` | Names virtual methods by aligning Mac and PC vtables slot by slot. |
+| `tools/aitables.py` | Names the AI script's actions and facts from their registration calls. |
+| `tools/seeds.py` | Feeds the best names back into the matcher as seeds, and collects its new names. |
+| `tools/merge_add.py` | Folds one pass's names into both tables, carries them across, applies corrections. |
+| `tools/clean_library.py` | Drops names in the PC's library code and names the import thunks. |
+| `tools/retcheck.py` | Tests every name it can against how its function returns. |
+| `tools/fixups.py` | Corrects a table with the return check; lists the catalog fragments for the lift. |
+| `tools/apply_hand.py` | Applies a hand-check fix file to both tables. |
 | `tools/compare_names.py` | Compares the name sets of two Mac builds. |
 | `tools/peinfo.py` | PE headers, section entropy and hashes. |
 
