@@ -53,20 +53,40 @@ whose CodeWarrior traceback tables name 8,359 and 8,281 functions.
 
 ## Goal 3: playable base game and Clone Campaigns
 
-- [ ] **Menus and input.** Interactive windowed host with SDL mouse and keyboard
-      driving every menu screen cleanly on Linux and Windows.
-- [ ] **In-game rendering and simulation.** Start a random-map skirmish, render
-      terrain, units, buildings and HUD through the `THIS_COD` blitters, and
-      play a complete match to victory or defeat.
-- [ ] **Audio and music.** DirectSound effects and Steam `MUSIC/` playback, with
-      clean skipping or playback of intro movies.
-- [ ] **Clone Campaigns.** Lift `battlegrounds_x1.exe` with its recovered names
-      and verify menus and skirmish gameplay.
-- [ ] **Multiplayer.** Real TCP/IP service provider in `win32hle`'s DirectPlay
-      layer to host and join LAN games between instances.
-- [ ] **Lifter and runtime robustness.** General shared-epilogue unwinding,
-      `fnstenv`/`fldenv`, guest SEH in `win32hle`, clean exit path, and
-      path-free lift/glue tools in this repository.
+- [x] **Menus and input.** Interactive SDL2 windowed/fullscreen host
+      (`host/swgb_host.c`), mouse hover/click/double-click, keyboard input and
+      Win32 Edit control rendering, virtual CD-ROM (`SWGB_PLAY`), and CP1252
+      text verified across every menu screen on Linux and Windows.
+- [ ] **In-game rendering and simulation.**
+      - [x] Random-map skirmish rendering (`THIS_COD` blitters, terrain, units,
+            buildings, fog-of-war, HUD, and clickable minimap), mouse/keyboard
+            unit commands, authentic game speed, mid-match `.gax` Save/Load
+            round-trip, Campaign briefings and missions, and Scenario Editor
+            (paint, place, save `.scx`, playtest).
+      - [ ] Complete a full single-player skirmish against the AI to Victory or
+            Defeat and the post-game summary screen (in progress).
+- [x] **Audio and music.** DirectSound SFX with resampling and bus gains,
+      clean-room pure-C Ogg Vorbis I streaming decoder and MCI CD-Audio
+      (`MUSIC/TrackNN.ogg`, `.wav`, BIN/CUE), live WinMM Options volume
+      sliders, and clean AVI intro skipping.
+- [x] **Clone Campaigns.** `battlegrounds_x1.exe` lifted (9,766 functions, 0
+      errors), built via `tools/build_game.py --cc-exe` (`swgb_cc` /
+      `swgb_cc.exe`), and verified across menus, Republic & Confederacy
+      skirmishes, Episode II campaigns, Scenario Editor, and native Windows 64-bit
+      boot.
+- [x] **Multiplayer.** Portable TCP/IP LAN DirectPlay 4 service provider
+      (`dplayx.c`) with UDP discovery, `PCRECOMP_DPLAY_HOST`/`PCRECOMP_DPLAY_PORT`,
+      lobby chat, and synced 2-player LAN gameplay verified between two
+      instances.
+- [x] **Lifter and runtime robustness.** Protected-mode `fnstenv`/`fldenv`,
+      general shared-epilogue unwinding, coroutine stack save/restore for
+      `>64 KB` streaming `GENIE.DAT` reads, portable guest SEH in `win32hle`
+      (`seh.c`), clean error-exit handling, and path-free `tools/lift_game.py`
+      and `tools/gen_glue.py` with synthetic tests.
+- [x] **Build, packaging, CI and docs.** One-command `tools/build_game.py`
+      producing `swgb` and `swgb_cc` across `linux64`, `linux32`, `win64`, and
+      `macos`, 24/24 `win32hle` selftests across Linux and Windows, GitHub
+      Actions CI in both repos, and up-to-date Build/Play docs.
 
 ## Later
 

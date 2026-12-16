@@ -63,7 +63,7 @@ VARIANT_META = {
     'base': {'label': 'Battlegrounds', 'bin': 'swgb'},
     'cc': {'label': 'battlegrounds_x1', 'bin': 'swgb_cc'},
 }
-WIN_SDL_STRIP = {'-Dmain=SDL_main', '-lSDL2main', '-mwindows'}
+WIN_SDL_STRIP = {'-Dmain=SDL_main', '-lSDL2main', '-mwindows', '-Wl,-subsystem,windows', '-Wl,--subsystem,windows'}
 
 
 def detect_target(platform_name=None, machine=None):
@@ -603,11 +603,10 @@ def execute_plan(plan, args):
                     plan['lift_tool'],
                     '--pcrecomp', plan['pcrecomp'],
                     '--exe', v['exe'],
+                    '--catalog', v['catalog'],
                     '-o', v['gen_dir'],
                     '--split', str(plan['split']),
                 ]
-                if os.path.isfile(v['catalog']):
-                    cmd += ['--catalog', v['catalog']]
                 _run_cmd(cmd)
             else:
                 if not os.path.isfile(v['catalog']):

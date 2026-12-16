@@ -87,7 +87,8 @@ def test_validate_pcrecomp(tmp_path):
 def test_windows_sdl_flag_filter_and_toolchain(tmp_path):
     pr = _make_fake_pcrecomp(tmp_path / 'pr')
     filtered = build_game.filter_sdl_flags_for_windows(
-        ['-I/x/include', '-Dmain=SDL_main', '-lmingw32', '-lSDL2main', '-lSDL2', '-mwindows']
+        ['-I/x/include', '-Dmain=SDL_main', '-lmingw32', '-lSDL2main', '-lSDL2',
+         '-mwindows', '-Wl,-subsystem,windows', '-Wl,--subsystem,windows']
     )
     assert filtered == ['-I/x/include', '-lmingw32', '-lSDL2']
 
@@ -107,8 +108,15 @@ def test_windows_sdl_flag_filter_and_toolchain(tmp_path):
     assert '-DRECOMP_MEM_BASE=0x100000000000ull' in tc['hle_cflags']
     assert '-DSDL_MAIN_HANDLED' in tc['hle_cflags']
     assert '-Wl,--stack,8388608' in tc['link_flags']
+    for req_lib in ('-lm', '-lws2_32', '-lwinmm'):
+        assert req_lib in tc['sys_libs']
     assert any(p.endswith('win/posix.c') or p.endswith('win\\posix.c') for p in tc['extra_hle_sources'])
     assert sorted(os.path.basename(d) for d in tc['runtime_dlls']) == ['SDL2.dll', 'SDL2_ttf.dll']
+
+    tc_win_native = build_game.resolve_toolchain('win64', str(pr), host_platform='msys', probe_sdl=False)
+    assert tc_win_native['cc'] == 'gcc'
+    for req_lib in ('-lpthread', '-lm', '-lws2_32', '-lwinmm'):
+        assert req_lib in tc_win_native['sys_libs']
 
     tc32 = build_game.resolve_toolchain('linux32', str(pr), probe_sdl=False)
     assert '-m32' in tc32['hle_cflags']

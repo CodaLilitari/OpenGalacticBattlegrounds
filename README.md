@@ -8,10 +8,10 @@ the game's own function names, in the spirit of
 
 ## Project status
 
-Active bring-up. Both executables lift and `Battlegrounds.exe` boots to its main
-menu with text on Linux (32-bit and 64-bit) and native Windows (64-bit);
-interactive menu navigation, skirmish gameplay, audio/music, Clone Campaigns
-runtime verification, and networked multiplayer are in progress.
+Playable native recompilation of both **Star Wars: Galactic Battlegrounds**
+(`Battlegrounds.exe`) and **Clone Campaigns** (`battlegrounds_x1.exe`), built
+in one command from your own copies and running natively on **Linux (64-bit and
+32-bit)** and **Windows (64-bit)**.
 
 - **Function names (Goal 1, done).** The PC exes carry no symbols. The
   2003 Mac release (version 1.1.1, ported by Westlake Interactive) kept the C++
@@ -34,14 +34,36 @@ runtime verification, and networked multiplayer are in progress.
   with a confidence level and the evidence behind it. Two measurements put
   the error rate before fixes at about 1 name in 75. Details:
   [docs/name-recovery.md](docs/name-recovery.md).
-- **First lift and cross-platform bring-up (Goal 2, done).** `Battlegrounds.exe`
-  lifted with [our pcrecomp fork](https://github.com/CodaLilitari/pcrecomp)
-  (9,736 functions, 0 errors, using the recovered names) boots to its 800x600x8
-  main menu with legible GDI button text on **Linux 32-bit**, **Linux 64-bit
-  (`HLE_BASED=1`)**, and **native Windows 64-bit (MinGW-w64)**. All 21
-  `win32hle` selftests pass across Linux 32-bit, Linux 64-bit, and Windows
-  64-bit, and CI runs both repositories' synthetic checks automatically.
-  Interactive input and gameplay past the main menu are next.
+- **Playable native builds (Goals 2–3, verified across Linux and Windows).**
+  Both `Battlegrounds.exe` (9,736 lifted functions, 0 errors) and
+  `battlegrounds_x1.exe` (9,766 lifted functions, 0 errors) lift cleanly with
+  [our pcrecomp fork](https://github.com/CodaLilitari/pcrecomp) (`pef-tools`
+  branch) using general lifter/runtime fixes (x87 `fnstenv`/`fldenv`, general
+  shared-epilogue unwinding, coroutine stack save/restore for `GENIE.DAT`
+  streaming reads, portable guest SEH, and CP1252 text) with zero per-game
+  hacks:
+  - **Menus & input:** interactive SDL2 windowed and fullscreen modes, mouse
+    hover/clicks/double-clicks, keyboard typing in Win32 Edit controls, virtual
+    CD-ROM (`SWGB_PLAY`), and all menu screens verified.
+  - **In-game, Save/Load, Campaigns & Scenario Editor:** isometric terrain,
+    units, buildings, fog-of-war, working minimap with click-to-jump,
+    authentic simulation speed, mid-match `.gax` Save/Load round-trips,
+    Campaign briefings and live missions, and Scenario Editor creation/saving/
+    playtesting verified (full end-to-end single-player skirmish-to-Victory
+    verification is finishing now).
+  - **Audio & video:** DirectSound SFX, clean-room pure-C Ogg Vorbis I
+    streaming music via MCI CD-Audio (`MUSIC/TrackNN.ogg`, `TrackNN.wav`, or
+    BIN/CUE), working Options Sound/Music mixer sliders, and clean AVI intro
+    skipping.
+  - **Clone Campaigns:** full lift, native `swgb_cc` / `swgb_cc.exe` builds,
+    Republic and Confederacy skirmishes, Episode II campaigns, and Scenario
+    Editor verified.
+  - **LAN Multiplayer:** real TCP/IP DirectPlay 4 provider (`dplayx.c`)
+    verified across two instances hosting, discovering, chatting in lobby, and
+    playing a synced 2-player LAN match.
+  - **Testing & CI:** 24/24 `win32hle` selftests pass on Linux 32-bit, Linux
+    64-bit, and Windows 64-bit; 61 synthetic pytest checks pass in this
+    repository; GitHub Actions runs tests and `audit_repo.py` automatically.
 
 The full plan is in [docs/roadmap.md](docs/roadmap.md).
 
@@ -78,10 +100,10 @@ branch), and your own unwrapped PC v1.1 executable(s).
   sudo dpkg --add-architecture i386 && sudo apt update
   sudo apt install gcc-multilib pkgconf libsdl2-dev:i386 libsdl2-ttf-dev:i386 fonts-liberation
   ```
-- **Windows 64-bit (native MSYS2 MinGW64):**
+- **Windows 64-bit (native MSYS2 UCRT64):**
   ```sh
-  pacman -S mingw-w64-x86_64-gcc mingw-w64-x86_64-pkgconf \
-      mingw-w64-x86_64-SDL2 mingw-w64-x86_64-SDL2_ttf
+  pacman -S mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-pkgconf \
+      mingw-w64-ucrt-x86_64-sdl2 mingw-w64-ucrt-x86_64-sdl2-ttf
   ```
   (You can also cross-compile Windows 64-bit binaries from Linux using
   `gcc-mingw-w64-x86-64-posix` and the official SDL2 / SDL2_ttf MinGW
@@ -128,28 +150,25 @@ python -I tools/build_game.py --pcrecomp ../pcrecomp \
 ```
 
 `tools/build_game.py` validates the executables, runs `tools/build_names.py` if
-Mac apps were supplied, disassembles and lifts each exe into
-`build/<variant>/gen/`, generates the dispatch glue, compiles `win32hle` and the
-lifted C in parallel, and writes the native binaries to
+Mac apps were supplied, disassembles and lifts each exe via `tools/lift_game.py`
+into `build/<variant>/gen/`, generates the dispatch glue and applies recovered
+identifiers via `tools/gen_glue.py`, compiles `win32hle`, `host/swgb_host.c`,
+and the lifted C in parallel, and writes the native binaries to
 `build/bin/<target>/swgb` (`swgb.exe` on Windows) and `swgb_cc` (`swgb_cc.exe`
-for Clone Campaigns). Pass `--host <path>` to compile a custom host C entry
-point (defaults to `host/swgb_host.c`), `--skip-lift` to rebuild quickly after
-runtime or host changes, `--target linux32` for a 32-bit flat Linux build, or
-`--dry-run` to inspect the resolved build plan without executing it.
+for Clone Campaigns). Pass `--base-names`/`--cc-names` (and optional
+`--base-fragments`/`--cc-fragments`) to reuse pre-computed name tables,
+`--skip-lift` to rebuild quickly after runtime or host changes, `--target
+linux32` for a 32-bit flat Linux build, or `--dry-run` to inspect the resolved
+build plan without executing it.
 
 ## Play it
-
-> **Current status:** Today's verified milestone is booting `Battlegrounds.exe`
-> to the 800x600 main menu with text on Linux (32-bit and 64-bit) and native
-> Windows (64-bit). Interactive menus, in-game skirmishes, audio/music, Clone
-> Campaigns runtime verification, and networked multiplayer are actively in
-> progress — see [docs/roadmap.md](docs/roadmap.md).
 
 ### Steam data layout
 
 Copy your *Star Wars - Galactic Battlegrounds Saga* install (Steam app 356500)
 to a writable working directory so saves and config files stay separate from
-your Steam folder. Keep the standard layout intact:
+your Steam folder. Keep the standard layout intact (replacing the SteamStub-
+wrapped exes with your unwrapped v1.1 executables):
 
 ```text
 <game-dir>/
@@ -159,7 +178,7 @@ your Steam folder. Keep the standard layout intact:
   language_x1.dll          (Clone Campaigns)
   Data/                    (GENIE.DAT, genie_x1.dat, graphics/interfac/terrain/sounds DRS)
   Sound/
-  MUSIC/
+  MUSIC/                   (Track02.ogg for in-game CD-Audio music)
   Campaign/
   Random/
   SaveGame/
@@ -169,35 +188,82 @@ your Steam folder. Keep the standard layout intact:
 ```
 
 Run the built binary from `<game-dir>` (on Windows, keep `SDL2.dll` and
-`SDL2_ttf.dll` beside `swgb.exe`, which `tools/build_game.py` stages
-automatically when `--sdl2-prefix` / `--sdl2-ttf-prefix` are passed):
+`SDL2_ttf.dll` beside `swgb.exe` / `swgb_cc.exe`, which `tools/build_game.py`
+stages automatically when `--sdl2-prefix` / `--sdl2-ttf-prefix` are passed):
 
 ```sh
 cd /path/to/writable-swgb-copy
 /path/to/OpenGalacticBattlegrounds/build/bin/linux64/swgb ./Battlegrounds.exe
 ```
 
+Useful `swgb` / `swgb_cc` host options (`host/swgb_host.c`):
+
+- `--fullscreen`: start fullscreen (default is windowed).
+- `--no-confine`: disable mouse confinement in windowed mode.
+- `--cursor <auto|game|system>`: cursor display policy (default `auto`).
+- `--reg <file>`: persist the emulated Win32 registry to a file.
+- `--cdrom <label>`: override the virtual `D:` CD-ROM volume label (defaults to
+  `SWGB_PLAY` for both base and Clone Campaigns).
+- `--headless --script <file> --frames-dir <dir>`: deterministic headless
+  scripted input and PPM frame capture for testing.
+
 ### Controls and window hotkeys (`win32hle`)
 
-- Standard mouse and keyboard controls match the original PC release.
-- `F11`: toggle fullscreen / windowed mode.
+- Standard mouse and keyboard controls match the original PC release (`H`
+  centers on your Command Center, `F4` toggles scores, `F10` opens the game
+  menu, `F11` toggles the in-game clock; use `--fullscreen` or `win32hle`
+  hotkeys for window management).
+- `F11` (host) / `--fullscreen`: toggle fullscreen / windowed mode.
 - `F12`: cycle display scaling mode (`sharp`, `smooth`, `crt`, `nearest`, `integer`).
 - `Ctrl+Super` (Linux), `Ctrl+Win` (Windows), `Ctrl+Cmd` (macOS): release the
   confined mouse pointer from the game window (click inside the window to
   recapture).
 
+### Audio and music
+
+Sound effects play through `win32hle`'s DirectSound mixer on SDL2 audio, and
+music streams from `MUSIC/Track02.ogg` (or `.wav` / BIN+CUE via optional
+`HLE_CDAUDIO_PATH=<dir-or-cue>`) through a clean-room built-in Ogg Vorbis I
+decoder and MCI CD-Audio layer with zero extra runtime dependencies. The
+in-game Options sliders control the Sound and Music buses live through the
+WinMM mixer. Intro AVI movies are skipped cleanly so the game goes straight to
+the main menu.
+
 ### Clone Campaigns
 
-Clone Campaigns uses `battlegrounds_x1.exe` (`swgb_cc` / `swgb_cc.exe`) against
-the same data directory (`Data/genie_x1.dat`, `language_x1.dll`, `MUSIC/`). See
-[docs/builds.md](docs/builds.md) for the Steam `win32.dll` music import note.
+Run `swgb_cc` (`swgb_cc.exe` on Windows) with `battlegrounds_x1.exe` in the
+same data directory:
 
-### Multiplayer
+```sh
+cd /path/to/writable-swgb-copy
+/path/to/OpenGalacticBattlegrounds/build/bin/linux64/swgb_cc ./battlegrounds_x1.exe
+```
 
-`win32hle`'s DirectPlay implementation (`dplayx.c`) currently serves a local
-DirectPlay 4 session so startup version checks and menus succeed. Real TCP/IP
-LAN hosting and joining between instances is on the roadmap
-([docs/roadmap.md](docs/roadmap.md)).
+The host mounts the game folder as virtual CD `D:` (`SWGB_PLAY`), sets the
+Clone Campaigns window title, and loads `language_x1.dll`, `Data/genie_x1.dat`,
+and `MUSIC/` (Steam's `win32.dll` CD-audio import wrapper is served directly by
+`win32hle`; see [docs/builds.md](docs/builds.md)).
+
+### Multiplayer (TCP/IP LAN)
+
+`win32hle` implements a real TCP/IP DirectPlay 4 service provider (`dplayx.c`,
+default TCP/UDP port `47700`):
+
+1. **Host player:** launch `swgb ./Battlegrounds.exe` (or `swgb_cc`), open
+   **Multiplayer -> Internet TCP/IP Connection for DirectPlay -> Create**,
+   configure the match, and wait in the lobby. Override the port with
+   `PCRECOMP_DPLAY_PORT=<port>` if needed.
+2. **Joining player:** on the same LAN, UDP broadcast discovery finds the host
+   automatically; across subnets or on loopback (two instances on one machine),
+   point the client at the host before launching:
+   ```sh
+   PCRECOMP_DPLAY_HOST=192.168.1.10 ./swgb ./Battlegrounds.exe
+   # or with a custom port / multiple targets:
+   PCRECOMP_DPLAY_HOST=127.0.0.1:47700 ./swgb ./Battlegrounds.exe
+   ```
+   Open **Multiplayer -> Internet TCP/IP Connection for DirectPlay -> Join**,
+   select the hosted game, click **I'm Ready**, and launch. Set `HLE_DPTRACE=1`
+   to log DirectPlay network traffic to stderr when debugging.
 
 ## Recovering the names
 
@@ -223,6 +289,9 @@ the end.
 | Tool | What it does |
 | --- | --- |
 | `tools/build_game.py` | One-command build driver: names (optional), lift, glue, parallel compile and link for Linux, Windows and macOS. |
+| `tools/lift_game.py` | Path-free lift driver wrapping `disasm32.py` and `drive32.lift_image`. |
+| `tools/gen_glue.py` | Generates `recomp_funcs.h` and `recomp_dispatch.c`, drops conflicting fragment names, and applies recovered identifiers. |
+| `host/swgb_host.c` | Playable SDL2 windowed/fullscreen and deterministic scripted-input host for `win32hle`. |
 | `tools/build_names.py` | Runs the whole name-recovery pipeline and checks the inputs first. |
 | `tools/pc_pair.py` | Pairs two PC builds' functions (address-masked instruction hashes, link order, call graph, gaps) and compares and carries their names. |
 | `tools/merge_pc_names.py` | Writes one name table per exe, with confidence and evidence. |

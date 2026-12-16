@@ -65,9 +65,9 @@ Hashes of the Steam data files that differ:
 
 | Target | Host ABI | Guest memory model | Status |
 | --- | --- | --- | --- |
-| `linux64` (default on 64-bit Linux) | x86-64 / arm64 ELF | 64-bit based (`RECOMP_MEM_BASE=0x100000000000ull`) | Verified: 21/21 `win32hle` selftests, boots `Battlegrounds.exe` to main menu with text |
-| `linux32` | i386 ELF (`-m32 -no-pie`) | 32-bit flat (`HLE_FLAT`) | Verified: 21/21 `win32hle` selftests, boots `Battlegrounds.exe` to main menu with text |
-| `win64` | x86-64 PE32+ (MinGW-w64) | 64-bit based (`RECOMP_MEM_BASE=0x100000000000ull`, 8 MB stack) | Verified: 21/21 `win32hle` selftests, boots `Battlegrounds.exe` natively on Windows to main menu with Arial text |
+| `linux64` (default on 64-bit Linux) | x86-64 / arm64 ELF | 64-bit based (`RECOMP_MEM_BASE=0x100000000000ull`) | Verified: 24/24 `win32hle` selftests, one-command `swgb` and `swgb_cc` builds verified end-to-end |
+| `linux32` | i386 ELF (`-m32 -no-pie`) | 32-bit flat (`HLE_FLAT`) | Verified: 24/24 `win32hle` selftests, one-command `swgb` and `swgb_cc` builds verified end-to-end |
+| `win64` | x86-64 PE32+ (MinGW-w64 / MSYS2 UCRT64) | 64-bit based (`RECOMP_MEM_BASE=0x100000000000ull`, 8 MB stack) | Verified: 24/24 `win32hle` selftests on Windows 11, one-command `swgb.exe` and `swgb_cc.exe` boot cleanly on Windows 11 with Arial text |
 | `macos` | arm64 / x86-64 Mach-O | 64-bit based (`RECOMP_MEM_BASE=0x100000000000ull`) | Supported by `win32hle` (`HLE_BASED=1`) and `tools/build_game.py`; optional CI (`workflow_dispatch`) |
 
 Notes:
