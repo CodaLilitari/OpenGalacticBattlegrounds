@@ -60,3 +60,24 @@ Hashes of the Steam data files that differ:
 9d2917c6c67e9df7af656459486f8e102406ad4a7299e7d0a85daac75c9c4b7d  Data/genie_x1.dat
 7b34f1cf872b35d0b0c921a066eebafb5b5def99021567ab25da5d87f1ea1fd6  Data/gamedata_x1.drs
 ```
+
+## Native build targets (`tools/build_game.py`)
+
+| Target | Host ABI | Guest memory model | Status |
+| --- | --- | --- | --- |
+| `linux64` (default on 64-bit Linux) | x86-64 / arm64 ELF | 64-bit based (`RECOMP_MEM_BASE=0x100000000000ull`) | Verified: 21/21 `win32hle` selftests, boots `Battlegrounds.exe` to main menu with text |
+| `linux32` | i386 ELF (`-m32 -no-pie`) | 32-bit flat (`HLE_FLAT`) | Verified: 21/21 `win32hle` selftests, boots `Battlegrounds.exe` to main menu with text |
+| `win64` | x86-64 PE32+ (MinGW-w64) | 64-bit based (`RECOMP_MEM_BASE=0x100000000000ull`, 8 MB stack) | Verified: 21/21 `win32hle` selftests, boots `Battlegrounds.exe` natively on Windows to main menu with Arial text |
+| `macos` | arm64 / x86-64 Mach-O | 64-bit based (`RECOMP_MEM_BASE=0x100000000000ull`) | Supported by `win32hle` (`HLE_BASED=1`) and `tools/build_game.py`; optional CI (`workflow_dispatch`) |
+
+Notes:
+
+- **Why 64-bit based mode on Windows (`win64`) instead of 32-bit flat (`i686`):**
+  on 64-bit Windows (WOW64), 32-bit processes frequently have address space
+  reserved around `0x00400000` even with a relocated host image base, causing
+  guest PE mapping at `0x00400000` to collide. In 64-bit based mode,
+  `win32hle` reserves a clean 4 GB guest address window at `0x100000000000` via
+  `VirtualAlloc` with zero WOW64 collision.
+- **8 MB Windows stack (`-Wl,--stack,8388608`):** unoptimized (`-O0`) lifted C
+  frames exceed Windows' 2 MB default stack during `GENIE.DAT` loading;
+  `tools/build_game.py` sets an 8 MB stack automatically on `win64`.

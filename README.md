@@ -8,7 +8,10 @@ the game's own function names, in the spirit of
 
 ## Project status
 
-Early. There's no playable build yet.
+Active bring-up. Both executables lift and `Battlegrounds.exe` boots to its main
+menu with text on Linux (32-bit and 64-bit) and native Windows (64-bit);
+interactive menu navigation, skirmish gameplay, audio/music, Clone Campaigns
+runtime verification, and networked multiplayer are in progress.
 
 - **Function names (Goal 1, done).** The PC exes carry no symbols. The
   2003 Mac release (version 1.1.1, ported by Westlake Interactive) kept the C++
@@ -31,13 +34,14 @@ Early. There's no playable build yet.
   with a confidence level and the evidence behind it. Two measurements put
   the error rate before fixes at about 1 name in 75. Details:
   [docs/name-recovery.md](docs/name-recovery.md).
-- **First lift (Goal 2, done).** `Battlegrounds.exe` lifted with
-  [our pcrecomp fork](https://github.com/CodaLilitari/pcrecomp) runs headless
-  on Linux to its main menu, with the recovered names in the generated C.
-  The Win32-layer pieces that took (a local DirectPlay, a served file
-  version, a few single calls, and GDI text on 8-bit surfaces, which the
-  menu's labels need) are on the fork's `pef-tools` branch. Past the menu
-  is next.
+- **First lift and cross-platform bring-up (Goal 2, done).** `Battlegrounds.exe`
+  lifted with [our pcrecomp fork](https://github.com/CodaLilitari/pcrecomp)
+  (9,736 functions, 0 errors, using the recovered names) boots to its 800x600x8
+  main menu with legible GDI button text on **Linux 32-bit**, **Linux 64-bit
+  (`HLE_BASED=1`)**, and **native Windows 64-bit (MinGW-w64)**. All 21
+  `win32hle` selftests pass across Linux 32-bit, Linux 64-bit, and Windows
+  64-bit, and CI runs both repositories' synthetic checks automatically.
+  Interactive input and gameplay past the main menu are next.
 
 The full plan is in [docs/roadmap.md](docs/roadmap.md).
 
@@ -57,16 +61,152 @@ name tables: the tools rebuild those from your own copies.
 Hashes and the differences between the builds are in
 [docs/builds.md](docs/builds.md).
 
-## Recovering the names
+## Build it
 
-The Mac side (the PEF reader, traceback names and the Mac-to-PC matcher) lives
-in our pcrecomp fork under `tools/pef`, on the `pef-tools` branch. This
-repository adds the PC pairing, the merged tables and a script that runs the
-whole thing.
+You need Python 3.10+, a C compiler, SDL2 + SDL2_ttf development packages,
+[our pcrecomp fork](https://github.com/CodaLilitari/pcrecomp) (`pef-tools`
+branch), and your own unwrapped PC v1.1 executable(s).
+
+### Prerequisites
+
+- **Linux 64-bit (default, recommended):**
+  ```sh
+  sudo apt install gcc pkgconf libsdl2-dev libsdl2-ttf-dev fonts-liberation
+  ```
+- **Linux 32-bit (flat `-m32`, optional):**
+  ```sh
+  sudo dpkg --add-architecture i386 && sudo apt update
+  sudo apt install gcc-multilib pkgconf libsdl2-dev:i386 libsdl2-ttf-dev:i386 fonts-liberation
+  ```
+- **Windows 64-bit (native MSYS2 MinGW64):**
+  ```sh
+  pacman -S mingw-w64-x86_64-gcc mingw-w64-x86_64-pkgconf \
+      mingw-w64-x86_64-SDL2 mingw-w64-x86_64-SDL2_ttf
+  ```
+  (You can also cross-compile Windows 64-bit binaries from Linux using
+  `gcc-mingw-w64-x86-64-posix` and the official SDL2 / SDL2_ttf MinGW
+  development archives passed via `--sdl2-prefix` and `--sdl2-ttf-prefix`.)
+- **macOS (64-bit, Apple Silicon or Intel):**
+  ```sh
+  brew install sdl2 sdl2_ttf pkg-config
+  ```
+
+### One-command build
+
+Clone the `pcrecomp` fork beside this repository and install the Python
+requirements:
 
 ```sh
 git clone -b pef-tools https://github.com/CodaLilitari/pcrecomp ../pcrecomp
 pip install -r requirements.txt
+```
+
+Build the base game (and optionally Clone Campaigns) into `build/` (which git
+ignores):
+
+```sh
+# Base game only (auto-detects linux64, win64, or macos)
+python -I tools/build_game.py --pcrecomp ../pcrecomp \
+    --base-exe /path/to/Battlegrounds.exe \
+    -o build
+
+# Base + Clone Campaigns with recovered Mac function names
+python -I tools/build_game.py --pcrecomp ../pcrecomp \
+    --base-exe /path/to/Battlegrounds.exe \
+    --cc-exe /path/to/battlegrounds_x1.exe \
+    --base-mac "/path/to/Galactic Battlegrounds" \
+    --cc-mac "/path/to/Clone Campaigns" \
+    -o build
+
+# Cross-compile native Windows x86_64 from Linux (MinGW-w64)
+python -I tools/build_game.py --pcrecomp ../pcrecomp \
+    --base-exe /path/to/Battlegrounds.exe \
+    --target win64 \
+    --sdl2-prefix /path/to/SDL2/x86_64-w64-mingw32 \
+    --sdl2-ttf-prefix /path/to/SDL2_ttf/x86_64-w64-mingw32 \
+    -o build
+```
+
+`tools/build_game.py` validates the executables, runs `tools/build_names.py` if
+Mac apps were supplied, disassembles and lifts each exe into
+`build/<variant>/gen/`, generates the dispatch glue, compiles `win32hle` and the
+lifted C in parallel, and writes the native binaries to
+`build/bin/<target>/swgb` (`swgb.exe` on Windows) and `swgb_cc` (`swgb_cc.exe`
+for Clone Campaigns). Pass `--host <path>` to compile a custom host C entry
+point (defaults to `host/swgb_host.c`), `--skip-lift` to rebuild quickly after
+runtime or host changes, `--target linux32` for a 32-bit flat Linux build, or
+`--dry-run` to inspect the resolved build plan without executing it.
+
+## Play it
+
+> **Current status:** Today's verified milestone is booting `Battlegrounds.exe`
+> to the 800x600 main menu with text on Linux (32-bit and 64-bit) and native
+> Windows (64-bit). Interactive menus, in-game skirmishes, audio/music, Clone
+> Campaigns runtime verification, and networked multiplayer are actively in
+> progress — see [docs/roadmap.md](docs/roadmap.md).
+
+### Steam data layout
+
+Copy your *Star Wars - Galactic Battlegrounds Saga* install (Steam app 356500)
+to a writable working directory so saves and config files stay separate from
+your Steam folder. Keep the standard layout intact:
+
+```text
+<game-dir>/
+  Battlegrounds.exe        (unwrapped v1.1 PE)
+  battlegrounds_x1.exe     (unwrapped Clone Campaigns v1.1 PE, optional)
+  language.dll
+  language_x1.dll          (Clone Campaigns)
+  Data/                    (GENIE.DAT, genie_x1.dat, graphics/interfac/terrain/sounds DRS)
+  Sound/
+  MUSIC/
+  Campaign/
+  Random/
+  SaveGame/
+  Scenario/
+  AI/
+  History/
+```
+
+Run the built binary from `<game-dir>` (on Windows, keep `SDL2.dll` and
+`SDL2_ttf.dll` beside `swgb.exe`, which `tools/build_game.py` stages
+automatically when `--sdl2-prefix` / `--sdl2-ttf-prefix` are passed):
+
+```sh
+cd /path/to/writable-swgb-copy
+/path/to/OpenGalacticBattlegrounds/build/bin/linux64/swgb ./Battlegrounds.exe
+```
+
+### Controls and window hotkeys (`win32hle`)
+
+- Standard mouse and keyboard controls match the original PC release.
+- `F11`: toggle fullscreen / windowed mode.
+- `F12`: cycle display scaling mode (`sharp`, `smooth`, `crt`, `nearest`, `integer`).
+- `Ctrl+Super` (Linux), `Ctrl+Win` (Windows), `Ctrl+Cmd` (macOS): release the
+  confined mouse pointer from the game window (click inside the window to
+  recapture).
+
+### Clone Campaigns
+
+Clone Campaigns uses `battlegrounds_x1.exe` (`swgb_cc` / `swgb_cc.exe`) against
+the same data directory (`Data/genie_x1.dat`, `language_x1.dll`, `MUSIC/`). See
+[docs/builds.md](docs/builds.md) for the Steam `win32.dll` music import note.
+
+### Multiplayer
+
+`win32hle`'s DirectPlay implementation (`dplayx.c`) currently serves a local
+DirectPlay 4 session so startup version checks and menus succeed. Real TCP/IP
+LAN hosting and joining between instances is on the roadmap
+([docs/roadmap.md](docs/roadmap.md)).
+
+## Recovering the names
+
+If you only want the recovered symbol tables and JSON without building a binary,
+run `tools/build_names.py` directly. The Mac side (the PEF reader, traceback
+names and the Mac-to-PC matcher) lives in our pcrecomp fork under `tools/pef`,
+on the `pef-tools` branch.
+
+```sh
 python -I tools/build_names.py --pcrecomp ../pcrecomp \
     --base-exe Battlegrounds.exe --cc-exe battlegrounds_x1.exe \
     --base-mac "Galactic Battlegrounds" --cc-mac "Clone Campaigns" \
@@ -82,7 +222,8 @@ the end.
 
 | Tool | What it does |
 | --- | --- |
-| `tools/build_names.py` | Runs the whole pipeline and checks the inputs first. |
+| `tools/build_game.py` | One-command build driver: names (optional), lift, glue, parallel compile and link for Linux, Windows and macOS. |
+| `tools/build_names.py` | Runs the whole name-recovery pipeline and checks the inputs first. |
 | `tools/pc_pair.py` | Pairs two PC builds' functions (address-masked instruction hashes, link order, call graph, gaps) and compares and carries their names. |
 | `tools/merge_pc_names.py` | Writes one name table per exe, with confidence and evidence. |
 | `tools/vtables.py` | Names virtual methods by aligning Mac and PC vtables slot by slot. |

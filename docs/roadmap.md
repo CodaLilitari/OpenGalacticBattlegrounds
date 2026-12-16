@@ -40,20 +40,36 @@ whose CodeWarrior traceback tables name 8,359 and 8,281 functions.
 ## Goal 2: a first lift
 
 - [x] Lift `Battlegrounds.exe` with the pcrecomp fork, build it, and run it
-      headless to the main menu under pcrecomp's own Win32 layer on Linux.
-      The generated C uses the names from Goal 1. Done 15 Dec 2026: the
-      lift is clean (9,736 functions, no errors), and a headless run
-      against our own Steam data draws the main menu at 800x600 and keeps
-      running. What it needed from the fork's Win32 layer - a local
-      DirectPlay session, a served file version for its DLLs, and a handful
-      of single calls - is on the fork's pef-tools branch. The first menu
-      frame showed the art without its text: the layer drew GDI text only at
-      16 and 32 bits. Fixed on pef-tools (1fa1e6d), with selftests;
-      not yet seen in a rerun of the lift. Past the menu (input, starting a game) is still to come.
+      to the main menu under pcrecomp's `win32hle` layer. The generated C uses
+      the names from Goal 1 (9,736 functions, 0 errors).
+      - Verified 800x600x8 main menu **with legible button text** (8-bit GDI
+        palette text + `DrawTextA`/`DrawTextExA`, `pef-tools` `1fa1e6d`) on
+        Linux 32-bit, Linux 64-bit (`HLE_BASED=1`, `RECOMP_MEM_BASE`), and
+        native Windows 64-bit (MinGW-w64, native `%WINDIR%/Fonts`).
+      - All 21 `win32hle` selftests pass on Linux 32-bit, Linux 64-bit, and
+        Windows 64-bit, backed by GitHub Actions CI in both repositories.
+      - One-command build driver (`tools/build_game.py`) automates names
+        (optional), lifting, glue generation, and parallel native compilation.
+
+## Goal 3: playable base game and Clone Campaigns
+
+- [ ] **Menus and input.** Interactive windowed host with SDL mouse and keyboard
+      driving every menu screen cleanly on Linux and Windows.
+- [ ] **In-game rendering and simulation.** Start a random-map skirmish, render
+      terrain, units, buildings and HUD through the `THIS_COD` blitters, and
+      play a complete match to victory or defeat.
+- [ ] **Audio and music.** DirectSound effects and Steam `MUSIC/` playback, with
+      clean skipping or playback of intro movies.
+- [ ] **Clone Campaigns.** Lift `battlegrounds_x1.exe` with its recovered names
+      and verify menus and skirmish gameplay.
+- [ ] **Multiplayer.** Real TCP/IP service provider in `win32hle`'s DirectPlay
+      layer to host and join LAN games between instances.
+- [ ] **Lifter and runtime robustness.** General shared-epilogue unwinding,
+      `fnstenv`/`fldenv`, guest SEH in `win32hle`, clean exit path, and
+      path-free lift/glue tools in this repository.
 
 ## Later
 
-- Clone Campaigns' exe through the same lift.
 - Replace lifted code with readable C, subsystem by subsystem, checked
   against the original's behaviour.
-- A 64-bit host of our own.
+- A standalone 64-bit host independent of `win32hle`.
