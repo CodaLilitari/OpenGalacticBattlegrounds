@@ -121,6 +121,8 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          (cd artifacts && sha256sum ogb-launcher-* > SHA256SUMS.txt)
           gh release create "${GITHUB_REF_NAME}" artifacts/* \
+            --repo "${GITHUB_REPOSITORY}" \
             --title "OpenGalacticBattlegrounds Launcher ${GITHUB_REF_NAME}" \
             --notes "Clean-room OpenGalacticBattlegrounds Setup, Retail Folder / ISO / BIN+CUE / InstallShield CAB Importer, Local Builder, and Launcher. Contains zero game files or lifted code — bring your own copy of Star Wars: Galactic Battlegrounds."
