@@ -1,0 +1,43 @@
+name: CI
+
+on:
+  push:
+    branches:
+      - main
+      - "ogb/*"
+  pull_request:
+    branches:
+      - main
+  workflow_dispatch:
+
+jobs:
+  test-and-audit:
+    name: Synthetic tests and repository audit
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout OpenGalacticBattlegrounds
+        uses: actions/checkout@v4
+        with:
+          path: ogb
+          fetch-depth: 0
+
+      - name: Checkout pcrecomp (pef-tools)
+        uses: actions/checkout@v4
+        with:
+          repository: CodaLilitari/pcrecomp
+          ref: pef-tools
+          path: pcrecomp
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install Python dependencies
+        run: python -m pip install --upgrade pip -r ogb/requirements.txt
+
+      - name: Run OpenGalacticBattlegrounds synthetic tests
+        working-directory: ogb
+        run: python -I -m pytest tests
+
+      - name: Audit repository for game material or lifted output
+        run: python pcrecomp/tools/audit_repo.py ogb
