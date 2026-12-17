@@ -4,9 +4,11 @@
 
 OpenGalacticBattlegrounds is our own recompilation of Star Wars: Galactic Battlegrounds and
 Clone Campaigns. It starts on our [pcrecomp fork](https://github.com/CodaLilitari/pcrecomp),
-a 32-bit host, but it isn't tied to it: the longer-term aim is our own lifter on
-a 64-bit host. Lifted code then gets replaced, piece by piece, with readable C
-under the game's own names, as OpenJKDF2 did for Jedi Knight.
+which runs natively on both 64-bit (`linux64`, `win64`) and 32-bit (`linux32`)
+hosts, but it isn't tied to it: the longer-term aim is our own lifter and a
+standalone 64-bit host independent of `win32hle`. Lifted code then gets
+replaced, piece by piece, with readable C under the game's own names, as
+OpenJKDF2 did for Jedi Knight.
 
 ## Goal 1: a PC symbol map from the Mac names
 
@@ -46,7 +48,7 @@ whose CodeWarrior traceback tables name 8,359 and 8,281 functions.
         palette text + `DrawTextA`/`DrawTextExA`, `pef-tools` `1fa1e6d`) on
         Linux 32-bit, Linux 64-bit (`HLE_BASED=1`, `RECOMP_MEM_BASE`), and
         native Windows 64-bit (MinGW-w64, native `%WINDIR%/Fonts`).
-      - All 21 `win32hle` selftests pass on Linux 32-bit, Linux 64-bit, and
+      - All 24 `win32hle` selftests pass on Linux 32-bit, Linux 64-bit, and
         Windows 64-bit, backed by GitHub Actions CI in both repositories.
       - One-command build driver (`tools/build_game.py`) automates names
         (optional), lifting, glue generation, and parallel native compilation.
@@ -88,10 +90,12 @@ whose CodeWarrior traceback tables name 8,359 and 8,281 functions.
 - [x] **Build, packaging, CI and docs.** One-command `tools/build_game.py`
       producing `swgb` and `swgb_cc` for `linux64`, `linux32` and `win64`, all
       six built and run (a `macos` target exists but has not been built or
-      run), clean-room `ogb-launcher` GUI binary release pipeline + built-in
-      first-run retail folder / ISO / BIN+CUE / InstallShield CAB asset picker
-      in `swgb_host`, 24/24 `win32hle` selftests across Linux and Windows,
-      GitHub Actions CI & release workflows, and up-to-date Build/Play docs.
+      run), published clean-room `ogb-launcher` binary release (`v0.1.0`:
+      `ogb-launcher-windows-x86_64.zip`, `ogb-launcher-linux-x86_64.tar.gz`,
+      `SHA256SUMS.txt`) + built-in first-run retail folder / ISO / BIN+CUE /
+      InstallShield CAB asset picker in `swgb_host`, 24/24 `win32hle` selftests
+      and 64 repo tests across Linux and Windows, GitHub Actions CI & release
+      workflows, and up-to-date Build/Play docs with screenshots.
 
 ## Later
 

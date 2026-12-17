@@ -68,7 +68,7 @@ Hashes of the Steam data files that differ:
 | `linux64` (default on 64-bit Linux) | x86-64 / arm64 ELF | 64-bit based (`RECOMP_MEM_BASE=0x100000000000ull`) | Verified: 24/24 `win32hle` selftests, one-command `swgb` and `swgb_cc` builds verified end-to-end |
 | `linux32` | i386 ELF (`-m32 -no-pie`) | 32-bit flat (`HLE_FLAT`) | Verified: 24/24 `win32hle` selftests, one-command `swgb` and `swgb_cc` builds verified end-to-end |
 | `win64` | x86-64 PE32+ (MinGW-w64 / MSYS2 UCRT64) | 64-bit based (`RECOMP_MEM_BASE=0x100000000000ull`, 8 MB stack) | Verified: 24/24 `win32hle` selftests on Windows 11, one-command `swgb.exe` and `swgb_cc.exe` boot cleanly on Windows 11 with Arial text |
-| `macos` | arm64 / x86-64 Mach-O | 64-bit based (`RECOMP_MEM_BASE=0x100000000000ull`) | Supported by `win32hle` (`HLE_BASED=1`) and `tools/build_game.py`; optional CI (`workflow_dispatch`) |
+| `macos` | arm64 / x86-64 Mach-O | 64-bit based (`RECOMP_MEM_BASE=0x100000000000ull`) | Target exists in `tools/build_game.py` and `win32hle` (`HLE_BASED=1`), but no macOS build has been made or run yet; Linux (32/64-bit) and native Windows 11 x86_64 are the verified platforms |
 
 Notes:
 
@@ -81,3 +81,22 @@ Notes:
 - **8 MB Windows stack (`-Wl,--stack,8388608`):** unoptimized (`-O0`) lifted C
   frames exceed Windows' 2 MB default stack during `GENIE.DAT` loading;
   `tools/build_game.py` sets an 8 MB stack automatically on `win64`.
+
+## Clean-room launcher & retail media import (`ogb-launcher`)
+
+`tools/build_launcher.py` compiles and packages the standalone clean-room GUI
+launcher (`ogb-launcher` / `ogb-launcher.exe`, released on GitHub Releases as
+`ogb-launcher-windows-x86_64.zip` and `ogb-launcher-linux-x86_64.tar.gz`) with
+zero game data or `pcrecomp` dependency. Both `ogb-launcher` and the built-in
+`swgb --setup` picker support:
+
+- **Retail, Steam, and GOG install folders**: case-insensitive scan (auto-descending
+  into `Game/`), PE32 header/timestamp verification (`0x3C03FD69` / `0x3CF57142`),
+  and SteamStub `.bind` wrapper detection.
+- **Retail disc images (`.iso` and `.bin`+`.cue`)**: pure-C ISO9660 + Joliet
+  reader supporting 2048-byte `.iso` and raw 2352-byte Mode-1 / Mode-2 XA
+  `.bin`+`.cue`, preserving Red Book CD-Audio `.cue` sheets in config for
+  `HLE_CDAUDIO_PATH`.
+- **InstallShield v5 / v6 / v7 CAB archives (`data1.hdr` + `data1.cab`)**:
+  clean-room pure-C RFC 1951/1950 inflater and CAB extractor (with optional
+  `unshield` fallback), zero external `zlib` dependency across Linux and MinGW-w64.

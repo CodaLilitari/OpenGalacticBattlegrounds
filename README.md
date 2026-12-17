@@ -76,6 +76,28 @@ in one command from your own copies and running natively on **Linux (64-bit and
 
 The full plan is in [docs/roadmap.md](docs/roadmap.md).
 
+## Screenshots
+
+### Clean-room GUI Launcher & Built-in Asset/ISO Setup
+
+| Standalone Launcher & Importer (`ogb-launcher`) | Built-in First-Run Picker (`swgb --setup`) |
+| :---: | :---: |
+| ![OpenGalacticBattlegrounds Launcher](docs/screenshots/launcher.png) | ![Built-in Asset and ISO Setup](docs/screenshots/setup.png) |
+
+### Native Gameplay (Linux & Windows)
+
+| Base Game — Main Menu | Base Game — Random-Map Skirmish |
+| :---: | :---: |
+| ![Main Menu](docs/screenshots/main_menu.png) | ![Random-Map Skirmish](docs/screenshots/skirmish.png) |
+
+| Clone Campaigns — Republic vs Confederacy | TCP/IP LAN Multiplayer (2 Players) |
+| :---: | :---: |
+| ![Clone Campaigns Skirmish](docs/screenshots/clone_campaigns.png) | ![TCP/IP LAN Multiplayer](docs/screenshots/multiplayer.png) |
+
+| Post-Game Victory & Achievements |
+| :---: |
+| ![Victory Achievements Screen](docs/screenshots/victory.png) |
+
 ## Bring your own copy
 
 This repository holds **code and documentation only**. It never ships the
@@ -127,7 +149,15 @@ branch), and your own unwrapped PC v1.1 executable(s).
 
 ### Clean-room GUI Launcher & Asset/ISO Importer (`ogb-launcher`)
 
-Public binary releases ship **only** the clean-room `ogb-launcher` (`ogb-launcher.exe` on Windows) and the source tools — never pre-lifted game binaries. Build or package it yourself with zero game files or `pcrecomp` checkout needed:
+Pre-built clean-room binary archives are published on
+[GitHub Releases](https://github.com/CodaLilitari/OpenGalacticBattlegrounds/releases)
+(`ogb-launcher-windows-x86_64.zip` with bundled UCRT64 + SDL2/SDL3/SDL2_ttf DLLs,
+`ogb-launcher-linux-x86_64.tar.gz`, and `SHA256SUMS.txt`). Public releases ship
+**only** the clean-room `ogb-launcher` (`ogb-launcher.exe` on Windows) and the
+source tools — never pre-lifted game binaries or game data.
+
+You can also build or package `ogb-launcher` yourself with zero game files or
+`pcrecomp` checkout needed:
 
 ```sh
 # Build standalone GUI launcher for the current host
@@ -194,12 +224,18 @@ build plan without executing it.
 
 ## Play it
 
-### Steam data layout
+### Game assets (GUI importer or manual folder)
 
-Copy your *Star Wars - Galactic Battlegrounds Saga* install (Steam app 356500)
-to a writable working directory so saves and config files stay separate from
-your Steam folder. Keep the standard layout intact (replacing the SteamStub-
-wrapped exes with your unwrapped v1.1 executables):
+You can point **`ogb-launcher`** (from
+[GitHub Releases](https://github.com/CodaLilitari/OpenGalacticBattlegrounds/releases))
+or **`swgb --setup`** directly at your retail / Steam / GOG install folder or
+import a retail `.iso` or `.bin`+`.cue` disc image into a writable user folder.
+
+If you prefer to stage your *Star Wars - Galactic Battlegrounds Saga* install
+(Steam app 356500) manually, copy it to a writable working directory so saves
+and config files stay separate from your Steam folder, keeping the standard
+layout intact (replacing the SteamStub-wrapped exes with your unwrapped v1.1
+executables):
 
 ```text
 <game-dir>/
@@ -242,9 +278,9 @@ Useful `swgb` / `swgb_cc` host options (`host/swgb_host.c`):
 
 - Standard mouse and keyboard controls match the original PC release (`H`
   centers on your Command Center, `F4` toggles scores, `F10` opens the game
-  menu, `F11` toggles the in-game clock; use `--fullscreen` or `win32hle`
-  hotkeys for window management).
-- `F11` (host) / `--fullscreen`: toggle fullscreen / windowed mode.
+  menu).
+- `F11` (or `Option+Return` on macOS) / `--fullscreen`: toggle fullscreen /
+  windowed mode (`win32hle` handles `F11` at the host layer).
 - `F12`: cycle display scaling mode (`sharp`, `smooth`, `crt`, `nearest`, `integer`).
 - `Ctrl+Super` (Linux), `Ctrl+Win` (Windows), `Ctrl+Cmd` (macOS): release the
   confined mouse pointer from the game window (click inside the window to

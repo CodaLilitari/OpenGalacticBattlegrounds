@@ -11,7 +11,8 @@ Notes for anyone, human or AI, who works in this repository.
   Tool output goes in `build/`, which git ignores.
 - Documentation may hold addresses, counts, hashes, class and function names,
   and a few instructions of illustration. It never holds bulk disassembly or
-  decompiled code.
+  decompiled code. Screenshots of our own running port or launcher belong only
+  in `docs/screenshots/` (reviewed by eye; never raw ripped game assets).
 - Tests run on synthetic data that we wrote ourselves, so they pass without a
   copy of the game.
 
@@ -31,4 +32,5 @@ allows it and the copy keeps their notices. Contact with other projects
 
 ```sh
 python -I -m pytest tests
+python ../pcrecomp/tools/audit_repo.py .
 ```
