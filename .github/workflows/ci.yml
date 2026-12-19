@@ -68,6 +68,7 @@ jobs:
             mingw-w64-ucrt-x86_64-sdl2
             mingw-w64-ucrt-x86_64-sdl2-ttf
             mingw-w64-ucrt-x86_64-python
+            mingw-w64-ucrt-x86_64-python-pytest
 
       - name: Build and run C asset/ISO/inflate selftest
         run: |
@@ -84,3 +85,11 @@ jobs:
           python -I tools/build_launcher.py --target win64 -o build
           env -u TMPDIR ./build/bin/win64/ogb-launcher.exe --dump-ui build/launcher_win.ppm
           test -s build/launcher_win.ppm
+
+      - name: Run Windows importer, GUI and build cache regression tests
+        run: |
+          set -eu
+          env -u TMPDIR python -I -m pytest -v \
+            tests/test_launcher_and_assets.py tests/test_gui.py \
+            tests/test_build_game.py::test_compile_cache_tracks_flags_and_compiler \
+            tests/test_build_game.py::test_compile_cache_retries_after_failed_overwrite

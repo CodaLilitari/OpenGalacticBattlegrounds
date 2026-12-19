@@ -11,6 +11,12 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
+#ifdef _WIN32
+#include <windows.h>
+#else
+#include <unistd.h>
+#endif
 
 static void test_inflate_stored_and_fixed(void) {
     /* Stored block: BFINAL=1, BTYPE=00 (0x01), LEN=5, NLEN=0xFFFA, "HELLO" */
@@ -100,6 +106,110 @@ static void test_pe_inspection(const char *tmp_dir) {
     }
 }
 
+static void fixture_path(char out[1024], const char *root, const char *rel) {
+    int n = snprintf(out, 1024, "%s/%s", root, rel);
+    assert(n > 0 && n < 1024);
+}
+
+static void write_fixture(const char *path, const char *data) {
+    FILE *f = fopen(path, "wb");
+    assert(f);
+    assert(fwrite(data, 1, strlen(data), f) == strlen(data));
+    assert(fclose(f) == 0);
+}
+
+static void check_fixture(const char *path, const char *data) {
+    char buf[64];
+    FILE *f = fopen(path, "rb");
+    assert(f && strlen(data) < sizeof buf);
+    assert(fread(buf, 1, sizeof buf, f) == strlen(data));
+    assert(memcmp(buf, data, strlen(data)) == 0);
+    assert(fclose(f) == 0);
+}
+
+static void expect_import_error(const char *src, const char *dst) {
+    char err[256] = "";
+    assert(ogb_import_folder(src, dst, NULL, NULL, err, sizeof err) < 0);
+    assert(err[0]);
+}
+
+static void test_folder_import(const char *tmp_dir) {
+    char retail[1024], game[1024], dst[1024], path[1024], err[256];
+    fixture_path(retail, tmp_dir, "retail");
+    fixture_path(game, retail, "Game");
+    fixture_path(path, game, "Data");
+    assert(ogb_mkdir_p(path) == 0);
+
+    const char *files[] = { "Data/GENIE.DAT", "language.dll", "Data/genie_x1.dat", "language_x1.dll" };
+    char names[4][1024];
+    for (int i = 0; i < 4; i++) {
+        fixture_path(names[i], game, files[i]);
+        write_fixture(names[i], files[i]);
+    }
+    ogb_asset_report_t report;
+    for (int i = 0; i < 4; i++) {
+        write_fixture(names[i], "");
+        ogb_inspect_dir(retail, NULL, &report);
+        assert(report.has_base_data == (i >= 2));
+        assert(report.has_cc_data == (i < 2));
+        write_fixture(names[i], files[i]);
+    }
+
+    /* Resolve Game/ before testing the destination and reject nested paths
+     * before even creating a new child in the original installation. */
+    expect_import_error(game, game);
+    expect_import_error(retail, game);
+    expect_import_error(game, retail);
+    fixture_path(dst, game, "Data/..");
+    expect_import_error(game, dst);
+    fixture_path(dst, game, "Staged");
+    expect_import_error(retail, dst);
+    struct stat st;
+    assert(stat(dst, &st) != 0);
+#ifndef _WIN32
+    fixture_path(dst, tmp_dir, "alias");
+    assert(symlink("retail/Game", dst) == 0);
+    expect_import_error(game, dst);
+    assert(unlink(dst) == 0);
+#endif
+
+    /* A different root can still contain a hard link to a source file. */
+    fixture_path(dst, tmp_dir, "linked");
+    assert(ogb_mkdir_p(dst) == 0);
+    fixture_path(path, dst, "language.dll");
+#ifdef _WIN32
+    assert(CreateHardLinkA(path, names[1], NULL));
+#else
+    assert(link(names[1], path) == 0);
+#endif
+    expect_import_error(retail, dst);
+    assert(remove(path) == 0);
+    for (int i = 0; i < 4; i++) check_fixture(names[i], files[i]);
+
+    /* A sibling with a shared prefix is a valid destination, including on refresh. */
+    fixture_path(dst, retail, "Game-copy");
+    assert(ogb_import_folder(retail, dst, NULL, NULL, err, sizeof err) == 4);
+    assert(ogb_import_folder(game, dst, NULL, NULL, err, sizeof err) == 4);
+    for (int i = 0; i < 4; i++) {
+        fixture_path(path, dst, files[i]);
+        check_fixture(path, files[i]);
+    }
+
+    fixture_path(dst, tmp_dir, "blocked");
+    assert(ogb_mkdir_p(dst) == 0);
+    fixture_path(path, dst, "Data");
+    write_fixture(path, "not a directory");
+    expect_import_error(retail, dst);
+    check_fixture(path, "not a directory");
+
+    /* A CAB failure must also be visible after the loose files copied. */
+    fixture_path(path, retail, "data1.hdr");
+    write_fixture(path, "incomplete");
+    fixture_path(dst, tmp_dir, "cab-failure");
+    expect_import_error(retail, dst);
+    assert(remove(path) == 0);
+}
+
 int main(int argc, char **argv) {
     if (argc < 2) {
         fprintf(stderr, "usage: %s <temp-dir>\n", argv[0]);
@@ -110,6 +220,7 @@ int main(int argc, char **argv) {
     test_inflate_stored_and_fixed();
     test_config_roundtrip(tmp);
     test_pe_inspection(tmp);
+    test_folder_import(tmp);
     printf("test_host_assets: OK\n");
     return 0;
 }

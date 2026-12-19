@@ -40,6 +40,7 @@ Examples:
       -o build
 """
 from concurrent.futures import ThreadPoolExecutor, as_completed
+from pathlib import Path
 import argparse
 import json
 import os
@@ -479,27 +480,47 @@ def plan_build(args, repo_root=REPO_ROOT):
     }
 
 
-def _needs_rebuild(obj_path, deps):
-    if not os.path.isfile(obj_path):
+def _needs_rebuild(obj_path, deps, record, signature):
+    try:
+        obj = os.stat(obj_path)
+        if not obj.st_size or record.read_bytes() != signature:
+            return True
+        return any(os.stat(d).st_mtime_ns > obj.st_mtime_ns for d in deps)
+    except OSError:
+        # Includes objects from older builds with no saved command.
         return True
-    obj_m = os.path.getmtime(obj_path)
-    return any(os.path.isfile(d) and os.path.getmtime(d) > obj_m for d in deps)
 
 
 def compile_parallel(tasks, jobs):
     """Compile (src, obj, cmd, deps) entries in parallel, skipping up-to-date objects."""
-    todo = [t for t in tasks if _needs_rebuild(t[1], t[3])]
+    todo = []
+    compilers = {}
+    cwd = os.getcwd()
+    for src, obj, cmd, deps in tasks:
+        # Resolve once per batch so a PATH change or compiler update invalidates
+        # cached objects even if the invocation still starts with "gcc".
+        cc = os.fsdecode(cmd[0])
+        if cc not in compilers:
+            path = os.path.realpath(shutil.which(cc) or cc)
+            stat = os.stat(path)
+            compilers[cc] = (path, stat.st_size, stat.st_mtime_ns)
+        signature = json.dumps([cwd, compilers[cc], list(map(os.fsdecode, cmd))]).encode('ascii')
+        record = Path(os.fsdecode(obj) + '.cmd.json')
+        if _needs_rebuild(obj, deps, record, signature):
+            record.parent.mkdir(parents=True, exist_ok=True)
+            todo.append((src, cmd, record, signature))
     if not todo:
         return 0
-    for _, obj, _, _ in todo:
-        os.makedirs(os.path.dirname(obj), exist_ok=True)
 
     def _run_one(item):
-        src, _, cmd, _ = item
+        src, cmd, record, signature = item
+        # An interrupted compiler can leave a newer but incomplete object.
+        record.unlink(missing_ok=True)
         res = subprocess.run(cmd, capture_output=True, text=True)
         if res.returncode != 0:
             msg = (res.stderr or res.stdout or '').strip()
             raise RuntimeError('compile failed for %s:\n%s' % (src, msg))
+        record.write_bytes(signature)
         return res.stderr
 
     with ThreadPoolExecutor(max_workers=jobs) as pool:

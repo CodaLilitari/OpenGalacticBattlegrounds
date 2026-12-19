@@ -1,5 +1,6 @@
 """Synthetic tests for host C asset/ISO/InstallShield modules and ogb-launcher."""
 import os
+from pathlib import Path
 import shutil
 import struct
 import subprocess
@@ -231,21 +232,31 @@ def _make_synthetic_is6_cab(entries):
     return bytes(hdr), bytes(cab)
 
 
+def _prebuilt(name):
+    directory = os.environ.get('OGB_TEST_BIN_DIR')
+    if directory:
+        path = Path(directory).resolve() / (name + ('.exe' if os.name == 'nt' else ''))
+        assert path.is_file(), path
+        return path
+    return None
+
+
 def test_c_host_assets_selftest(tmp_path):
-    cc = shutil.which('gcc') or shutil.which('cc')
-    if not cc:
-        pytest.skip('no C compiler on PATH')
-    exe = tmp_path / 'test_host_assets'
-    cmd = [
-        cc, '-O1', '-Wall', '-Wextra', '-Werror',
-        '-I' + HOST_DIR,
-        os.path.join(REPO_ROOT, 'tests', 'test_host_assets.c'),
-        os.path.join(HOST_DIR, 'ogb_inflate.c'),
-        os.path.join(HOST_DIR, 'ogb_config.c'),
-        os.path.join(HOST_DIR, 'ogb_assets.c'),
-        '-o', str(exe),
-    ]
-    subprocess.run(cmd, check=True)
+    exe = _prebuilt('test_host_assets')
+    if not exe:
+        cc = shutil.which('gcc') or shutil.which('cc')
+        if not cc:
+            pytest.skip('no C compiler on PATH')
+        exe = tmp_path / ('test_host_assets.exe' if os.name == 'nt' else 'test_host_assets')
+        subprocess.run([
+            cc, '-O1', '-Wall', '-Wextra', '-Werror',
+            '-I' + HOST_DIR,
+            os.path.join(REPO_ROOT, 'tests', 'test_host_assets.c'),
+            os.path.join(HOST_DIR, 'ogb_inflate.c'),
+            os.path.join(HOST_DIR, 'ogb_config.c'),
+            os.path.join(HOST_DIR, 'ogb_assets.c'),
+            '-o', str(exe),
+        ], check=True)
     res = subprocess.run([str(exe), str(tmp_path / 'work')], capture_output=True, text=True, check=True)
     assert 'test_host_assets: OK' in res.stdout
 
@@ -258,16 +269,21 @@ def _has_sdl2_ttf():
         return False
 
 
-@pytest.mark.skipif(not _has_sdl2_ttf(), reason='SDL2 + SDL2_ttf dev packages not installed')
-def test_build_launcher_iso_cab_and_gui_smoke(tmp_path):
-    out_dir = tmp_path / 'build'
+@pytest.fixture(scope='module')
+def launcher(tmp_path_factory):
+    exe = _prebuilt('ogb-launcher')
+    if exe:
+        return str(exe)
+    if not _has_sdl2_ttf():
+        pytest.skip('SDL2 + SDL2_ttf dev packages not installed')
+    return build_launcher.build_launcher(
+        target='auto', outdir=str(tmp_path_factory.mktemp('launcher-build')))
+
+
+def test_build_launcher_iso_cab_and_gui_smoke(tmp_path, launcher):
     pkg_tgz = tmp_path / 'ogb-launcher-test.tar.gz'
     pkg_zip = tmp_path / 'ogb-launcher-test.zip'
-    launcher = build_launcher.build_launcher(
-        target='auto',
-        outdir=str(out_dir),
-        package_path=str(pkg_tgz),
-    )
+    build_launcher.package_release(str(pkg_tgz), REPO_ROOT, launcher, ())
     assert os.path.isfile(launcher)
 
     # Also test .zip packaging & audit that archive contains zero game files
@@ -377,3 +393,126 @@ def test_launcher_toolchain_resolution():
     assert '-lole32' in tc['sys_libs']
     assert '-lshell32' in tc['sys_libs']
     assert '-DSDL_MAIN_HANDLED' in tc['cflags']
+
+
+@pytest.fixture
+def importer(tmp_path, launcher):
+    src = tmp_path / 'Selected Game'
+    files = {'Data/GENIE.DAT': b'original data', 'language.dll': b'language',
+             'SaveGame/test.gax': b'test-saved-game'}
+    for name, contents in files.items():
+        f = src / name
+        f.parent.mkdir(parents=True, exist_ok=True)
+        f.write_bytes(contents)
+    cfg = tmp_path / 'profile.ini'
+    cfg.write_text(f'game_dir={src}\n')
+    image = tmp_path / 'input.iso'
+    image.write_bytes(_make_synthetic_iso({
+        'Game/Data/GENIE.DAT': b'disc data', 'Game/language.dll': b'disc language',
+    }))
+
+    def call(*args, ok=True):
+        # Deliberately point both remembered and default destinations at the source.
+        env = dict(os.environ, OGB_CONFIG=str(cfg), OGB_DATA_DIR=str(src))
+        before = cfg.read_bytes()
+        res = subprocess.run([launcher, *args], cwd=tmp_path, env=env, timeout=10,
+                             capture_output=True, text=True)
+        assert (res.returncode == 0) == ok, (res.stdout, res.stderr)
+        if not ok:
+            assert cfg.read_bytes() == before
+        return res.stdout
+    yield call, src, cfg, image
+    for name, contents in files.items():
+        assert (src / name).read_bytes() == contents
+
+
+@pytest.mark.parametrize('folder', [False, True])
+def test_fresh_destination_and_explicit_merge(importer, tmp_path, folder):
+    call, src, cfg, image = importer
+    args = ['--import-folder', src] if folder else ['--import-iso', image]
+    call(*args)
+    selected = next(line[9:] for line in cfg.read_text().splitlines() if line.startswith('game_dir='))
+    staged = Path(selected)
+    assert staged.is_absolute() and not staged.samefile(src)
+    assert (staged / 'Data/GENIE.DAT').read_bytes() == (b'original data' if folder else b'disc data')
+    if folder:
+        # Reproduce the original two-import sequence using the newly saved folder.
+        call('--import-folder', staged)
+        assert (staged / 'SaveGame/test.gax').read_bytes() == b'test-saved-game'
+        call('--import-folder', src, '--merge', '--dest', src, ok=False)
+    call(*args, '--dest', src, ok=False)
+    call(*args, '--merge', ok=False)
+    dest = tmp_path / 'new folder'
+    dest.mkdir()
+    call(*args, '--dest', dest.name)
+    assert f'game_dir={dest}\n' in cfg.read_text()
+    call(*args, '--dest', dest, ok=False)
+    call(*args, '--dest', dest, '--merge')
+
+
+@pytest.mark.parametrize('folder', [False, True])
+def test_partial_copy_keeps_profile(importer, tmp_path, folder):
+    call, src, cfg, image = importer
+    dest = tmp_path / 'partial'
+    dest.mkdir()
+    (dest / 'Data').write_bytes(b'not a directory')
+    args = ['--import-folder', src] if folder else ['--import-iso', image]
+    call(*args, '--dest', dest, '--merge', ok=False)
+    assert (dest / 'Data').read_bytes() == b'not a directory'
+    assert not list(dest.rglob('*.ogb-part-*'))
+
+
+@pytest.mark.parametrize('failure', ['none', 'bad-header', 'short-volume', 'write-error'])
+def test_cab_owns_its_staging_files(importer, tmp_path, failure):
+    call, _, cfg, image = importer
+    dest = tmp_path / 'output'
+    marker = dest / '.ogb_cab_tmp' / 'keep.txt'
+    marker.parent.mkdir(parents=True)
+    marker.write_bytes(b'from earlier run')
+    hdr, cab = _make_synthetic_is6_cab([
+        ('Game', 'language.dll', b'first', False),
+        ('Game\\Data', 'GENIE.DAT', b'last', True),
+    ])
+    if failure == 'write-error':
+        (dest / 'Data').write_bytes(b'occupied')
+    image.write_bytes(_make_synthetic_iso({
+        'Game/Sound/test.wav': b'loose',  # must not mask a subsequent failure
+        'Setup/data1.hdr': b'broken' if failure == 'bad-header' else hdr,
+        'Setup/data1.cab': cab[:-3] if failure == 'short-volume' else cab,
+    }))
+    call('--import-iso', image, '--dest', dest, '--merge', ok=failure == 'none')
+    assert marker.read_bytes() == b'from earlier run'
+    assert list(dest.glob('.ogb_cab_tmp*')) == [marker.parent]
+    assert not list(dest.rglob('*.ogb-part-*'))
+    if failure == 'none':
+        assert (dest / 'Data/GENIE.DAT').read_bytes() == b'last'
+
+
+@pytest.mark.parametrize('ext', ['cue', 'bin'])
+@pytest.mark.parametrize('gap', [0, 150])
+def test_cue_track_offset(importer, tmp_path, gap, ext):
+    call, _, cfg, image = importer
+    raw = _iso_to_mode1_bin(image.read_bytes())
+    (tmp_path / 'test.bin').write_bytes(bytes(2352 * gap) + raw)
+    (tmp_path / 'test.cue').write_text(
+        'FILE "test.bin" BINARY\n  TRACK 01 MODE1/2352\n'
+        + ('    INDEX 00 00:00:00\n    INDEX 01 00:02:00\n' if gap else '    INDEX 01 00:00:00\n')
+        + '  TRACK 02 AUDIO\n    INDEX 01 00:05:00\n')
+    dest = tmp_path / 'out'
+    call('--import-iso', 'test.' + ext, '--dest', dest)
+    assert (dest / 'Data/GENIE.DAT').read_bytes() == b'disc data'
+    assert f"cd_cue={tmp_path / 'test.cue'}\n" in cfg.read_text()
+
+
+
+def test_read_error_does_not_replace_existing_file(importer, tmp_path):
+    call, _, cfg, image = importer
+    dest = tmp_path / 'merge'
+    dest.mkdir()
+    previous = dest / 'language.dll'
+    previous.write_bytes(b'prior language')
+    # The final Joliet entry starts in the last sector.
+    image.write_bytes(image.read_bytes()[:-2048])
+    call('--import-iso', image, '--dest', dest, '--merge', ok=False)
+    assert previous.read_bytes() == b'prior language'
+    assert not list(dest.rglob('*.ogb-part-*'))

@@ -77,6 +77,64 @@ def test_normalize_mem_base():
         build_game.normalize_mem_base('not-hex')
 
 
+def test_compile_cache_tracks_flags_and_compiler(tmp_path, monkeypatch):
+    src = tmp_path / 'sample.c'
+    obj = tmp_path / 'sample.o'
+    src.write_text('int sample;\n')
+    obj.write_text('old object without a command record')
+    # Simulate a PATH change without installing two actual compilers.
+    compiler = tmp_path / 'cc-one'
+    compiler.write_text('v1')
+    monkeypatch.setattr(build_game.shutil, 'which', lambda name: str(compiler))
+
+    def compile_stub(cmd, **kwargs):
+        obj.write_text(compiler.name + ' ' + ' '.join(cmd))
+        return subprocess.CompletedProcess(cmd, 0, '', '')
+
+    monkeypatch.setattr(build_game.subprocess, 'run', compile_stub)
+
+    def build(base):
+        tc = build_game.resolve_toolchain('linux64', str(tmp_path), mem_base=base, probe_sdl=False)
+        cmd = [tc['cc'], *tc['hle_cflags'], '-c', str(src), '-o', str(obj)]
+        return build_game.compile_parallel([(str(src), str(obj), cmd, [str(src)])], 1)
+
+    assert build('0x100000000') == 1
+    assert '-DRECOMP_MEM_BASE=' in obj.read_text()
+    assert build('0x100000000') == 0
+    assert build('0') == 1
+    assert '-DRECOMP_MEM_BASE=' not in obj.read_text()
+    assert build('0') == 0
+    compiler = tmp_path / 'cc-two'
+    compiler.write_text('v1')
+    assert build('0') == 1
+    assert obj.read_text().startswith('cc-two ')
+    assert build('0') == 0
+    # A newer source must still invalidate an otherwise identical command.
+    newer = obj.stat().st_mtime + 10
+    os.utime(src, (newer, newer))
+    assert build('0') == 1
+
+
+def test_compile_cache_retries_after_failed_overwrite(tmp_path):
+    src = tmp_path / 'sample.c'
+    obj = tmp_path / 'sample.o'
+    src.write_text('int sample;\n')
+
+    def build(mode):
+        # A compiler can write a partial object before reporting an error.
+        stub = ('import pathlib, sys; pathlib.Path(sys.argv[1]).write_text(sys.argv[2]); '
+                'sys.exit(int(sys.argv[2] == "partial"))')
+        cmd = [sys.executable, '-I', '-c', stub, str(obj), mode]
+        return build_game.compile_parallel([(str(src), str(obj), cmd, [str(src)])], 1)
+
+    assert build('valid') == 1
+    with pytest.raises(RuntimeError, match='compile failed'):
+        build('partial')
+    assert build('valid') == 1
+    assert obj.read_text() == 'valid'
+    assert build('valid') == 0
+
+
 def test_validate_pcrecomp(tmp_path):
     with pytest.raises(ValueError, match='incomplete pcrecomp'):
         build_game.validate_pcrecomp(str(tmp_path))

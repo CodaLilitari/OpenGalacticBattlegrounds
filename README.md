@@ -70,9 +70,9 @@ in one command from your own copies and running natively on **Linux (64-bit and
     InstallShield v5/v6/v7 CAB extraction), verify executable DRM/timestamps,
     build locally, and launch.
   - **Testing & CI:** 24/24 `win32hle` selftests pass on Linux 32-bit, Linux
-    64-bit, and Windows 64-bit; 64 synthetic Python and C tests pass in this
-    repository; GitHub Actions runs Linux and Windows tests and `audit_repo.py`
-    automatically.
+    64-bit, and Windows 64-bit. GitHub Actions runs synthetic Linux and Windows
+    checks for the launcher, imports, GUI, and compiler cache. Linux CI also
+    runs `audit_repo.py`.
 
 The full plan is in [docs/roadmap.md](docs/roadmap.md).
 
@@ -172,7 +172,30 @@ Launch `build/bin/<target>/ogb-launcher` (or `ogb-launcher.exe`) to:
 - **Import from a retail `.iso` or `.bin`+`.cue` disc image**: reads ISO9660/Joliet (2048-byte ISO and 2352-byte Mode-1 / Mode-2 XA BIN/CUE), extracts embedded InstallShield v5/v6/v7 `data1.hdr`/`data1.cab` archives cleanly in pure C, stages assets into your user data folder, and remembers Red Book CD-Audio `.cue` sheets for `HLE_CDAUDIO_PATH`.
 - **Build & Play**: invokes `tools/build_game.py` locally against your unwrapped v1.1 exes and launches Base Game or Clone Campaigns with saved display and LAN multiplayer settings.
 
-CLI helpers are built into the same binary: `--inspect <dir>`, `--import-iso <iso|cue|bin> --dest <dir>`, and `--import-folder <src> --dest <dir>`.
+#### Import destinations and existing files
+
+The GUI and CLI use a fresh user data folder for each import. If the default
+`Game` folder already exists, the importer reserves `Game-1`, `Game-2`, and
+so on. Selecting an installation never makes it the default output. When
+adding supplemental media, the importer reports the staged location and
+keeps the existing base installation selected.
+
+```sh
+ogb-launcher --inspect "/path/to/Game"
+ogb-launcher --import-folder "/path/to/retail" --dest "/path/to/new-copy"
+ogb-launcher --import-iso "/path/to/disc.cue"
+```
+
+An explicit `--dest` must be new or empty. To combine multiple discs in a
+**backed-up working copy**, specify both `--dest` and `--merge` on subsequent
+imports. This allows replacement of matching files, including saved games.
+Folder imports reject overlapping source and destination roots even with
+`--merge`. A failed import leaves the previous profile selected. Individual
+files are replaced only after a successful write and close. Files already
+copied before a later failure remain in the destination.
+
+Use `--config <file>` to keep a separate launcher profile. Settings are saved
+to that file with absolute paths so they work from other directories.
 
 ### One-command build
 
@@ -375,7 +398,13 @@ the end.
 | `tools/compare_names.py` | Compares the name sets of two Mac builds. |
 | `tools/peinfo.py` | PE headers, section entropy and hashes. |
 
-Tests use synthetic data only: `python -I -m pytest tests`.
+Run the synthetic suite with `python -I -m pytest tests`. SDL tests use a
+dummy driver and simulated events. No installed game or desktop is required.
+For cross-built testing, `OGB_TEST_BIN_DIR` can point at the native test
+binaries `ogb-launcher`, `test_host_assets` and `driver` (with `.exe` on
+Windows). Build the driver from `tests/test_gui_driver.c` and the launcher's
+shared GUI, config, asset and inflate sources. It supplies its own test picker
+and includes the launcher entry point.
 
 ## What we know so far
 

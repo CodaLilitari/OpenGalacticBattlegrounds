@@ -309,25 +309,31 @@ static void set_status(ui_ctx_t *u, int kind, const char *msg) {
     snprintf(u->status_line, sizeof u->status_line, "%s", msg ? msg : "");
 }
 
+static int save_profile(ui_ctx_t *u, const ogb_config_t *cfg, const char *path) {
+    if (ogb_config_save_absolute(cfg, path) == 0) return 0;
+    set_status(u, 3, "Could not save settings. Check the configuration path and permissions.");
+    fprintf(stderr, "[setup] %s\n", u->status_line);
+    return -1;
+}
+
 static int save_surface_ppm(SDL_Surface *s, const char *path) {
     if (!s || !path) return -1;
     FILE *f = fopen(path, "wb");
     if (!f) return -1;
-    fprintf(f, "P6\n%d %d\n255\n", s->w, s->h);
     uint8_t *row = (uint8_t *)malloc((size_t)s->w * 3u);
-    if (!row) { fclose(f); return -1; }
-    for (int y = 0; y < s->h; y++) {
+    int failed = !row || fprintf(f, "P6\n%d %d\n255\n", s->w, s->h) < 0;
+    for (int y = 0; !failed && y < s->h; y++) {
         const uint8_t *src = (const uint8_t *)s->pixels + (size_t)y * (size_t)s->pitch;
         for (int x = 0; x < s->w; x++) {
             row[x * 3 + 0] = src[x * 4 + 0];
             row[x * 3 + 1] = src[x * 4 + 1];
             row[x * 3 + 2] = src[x * 4 + 2];
         }
-        fwrite(row, 1, (size_t)s->w * 3u, f);
+        size_t bytes = (size_t)s->w * 3u;
+        failed = fwrite(row, 1, bytes, f) != bytes;
     }
     free(row);
-    fclose(f);
-    return 0;
+    return fclose(f) != 0 || failed ? -1 : 0;
 }
 
 static void handle_text_edit(char *buf, size_t cap, const SDL_Event *ev) {
@@ -377,6 +383,79 @@ static void gui_progress_cb(int done, int total, const char *msg, void *ud) {
         while (SDL_PollEvent(&ev)) { /* keep window responsive */ }
         draw_status_footer(pu->u);
         SDL_RenderPresent(pu->u->ren);
+    }
+}
+
+/* A selected installation is never an extraction destination. Leave its
+ * settings and inspection report intact if staging fails. The built-in
+ * picker waits for Launch before saving, the standalone launcher saves now. */
+static void stage_media(ui_ctx_t *u, ogb_config_t *cfg, ogb_asset_report_t *rep,
+                        const char *src, int is_iso, int save_now, const char *cfg_override) {
+    char dest[1024], cue[1024] = "", err[256] = "";
+    if (ogb_new_import_dir(dest, sizeof dest) != 0) {
+        set_status(u, 3, "Could not prepare a new import directory in user storage.");
+        return;
+    }
+    prog_ud_t pu = {u, 0};
+    int n = is_iso
+        ? ogb_import_iso(src, dest, cue, sizeof cue, gui_progress_cb, &pu, err, sizeof err)
+        : ogb_import_folder(src, dest, gui_progress_cb, &pu, err, sizeof err);
+    u->prog_active = 0;
+    if (n < 0) {
+        set_status(u, 3, err);
+        return;
+    }
+    ogb_config_t next = *cfg;
+    ogb_asset_report_t staged;
+    ogb_inspect_dir(dest, cue, &staged);
+    if (staged.has_base_data || (!cfg->game_dir[0] && n > 0)) {
+        snprintf(next.game_dir, sizeof next.game_dir, "%s", staged.resolved_dir);
+    }
+    if (cue[0]) snprintf(next.cd_cue, sizeof next.cd_cue, "%s", cue);
+    fprintf(stderr, "[setup] Imported %d files into %s\n", n, dest);
+    if (save_now && save_profile(u, &next, cfg_override) != 0) return;
+    *cfg = next;
+    ogb_inspect_dir(cfg->game_dir, cfg->cd_cue, rep);
+    char msg[256];
+    snprintf(msg, sizeof msg, "Imported %d files into %.210s", n, dest);
+    set_status(u, 1, msg);
+}
+
+static void select_install_folder(ui_ctx_t *u, ogb_config_t *cfg, ogb_asset_report_t *rep,
+                                  int save_now, const char *cfg_override) {
+    char picked[1024] = "";
+    ogb_pick_result_t pr = ogb_pick_folder("Select Galactic Battlegrounds Folder",
+                                           cfg->game_dir, picked, sizeof picked);
+    if (pr == OGB_PICK_UNAVAILABLE) {
+        u->focused_input = 0;
+        set_status(u, 2, "Native dialog unavailable. Type or paste the folder path above.");
+    }
+    if (pr != OGB_PICK_OK) return;
+    ogb_asset_report_t selected;
+    ogb_inspect_dir(picked, cfg->cd_cue, &selected);
+    if (selected.has_installshield_cab && !selected.has_base_data) {
+        stage_media(u, cfg, rep, picked, 0, save_now, cfg_override);
+        return;
+    }
+    ogb_config_t next = *cfg;
+    snprintf(next.game_dir, sizeof next.game_dir, "%s", selected.resolved_dir);
+    if (save_now && save_profile(u, &next, cfg_override) != 0) return;
+    *cfg = next;
+    *rep = selected;
+    int ready = rep->has_base_data || rep->has_cc_data;
+    set_status(u, ready ? 1 : 2, ready ? "Game folder verified."
+                                       : "Folder selected, but Data/GENIE.DAT was not found.");
+}
+
+static void select_disc_image(ui_ctx_t *u, ogb_config_t *cfg, ogb_asset_report_t *rep,
+                              int save_now, const char *cfg_override) {
+    char iso[1024] = "";
+    ogb_pick_result_t pr = ogb_pick_disc_image("Select Retail ISO / BIN / CUE",
+                                               cfg->game_dir, iso, sizeof iso);
+    if (pr == OGB_PICK_OK) {
+        stage_media(u, cfg, rep, iso, 1, save_now, cfg_override);
+    } else if (pr == OGB_PICK_UNAVAILABLE) {
+        set_status(u, 2, "Native dialog unavailable. Use ogb-launcher --import-iso <file>.");
     }
 }
 
@@ -445,10 +524,21 @@ static void autodetect_repo_dirs(ogb_config_t *cfg) {
     }
 }
 
-static int launch_game_process(const char *bin_path, const char *exe_path, const char *game_dir,
+static int launch_game_process(const char *bin, const char *exe, const char *dir,
                                const ogb_config_t *cfg, char *err, size_t err_sz) {
+    /* A relative path supplied by the user is relative to the launcher,
+     * not to the child process's new working directory. */
+    char bin_path[1024], exe_path[1024], game_dir[1024], cue[1024] = "";
+    const char *audio = cfg->cd_cue[0] ? cfg->cd_cue : getenv("HLE_CDAUDIO_PATH");
+    if (ogb_abspath(bin, bin_path, sizeof bin_path) ||
+        ogb_abspath(exe, exe_path, sizeof exe_path) ||
+        ogb_abspath(dir, game_dir, sizeof game_dir) ||
+        (audio && *audio && ogb_abspath(audio, cue, sizeof cue))) {
+        snprintf(err, err_sz, "Could not resolve launch paths");
+        return -1;
+    }
 #ifdef _WIN32
-    if (cfg->cd_cue[0]) SetEnvironmentVariableA("HLE_CDAUDIO_PATH", cfg->cd_cue);
+    if (cue[0]) SetEnvironmentVariableA("HLE_CDAUDIO_PATH", cue);
     if (cfg->dplay_host[0]) SetEnvironmentVariableA("PCRECOMP_DPLAY_HOST", cfg->dplay_host);
     if (cfg->dplay_port > 0) {
         char pbuf[32];
@@ -477,10 +567,8 @@ static int launch_game_process(const char *bin_path, const char *exe_path, const
         return -1;
     }
     if (pid == 0) {
-        if (game_dir && *game_dir) {
-            if (chdir(game_dir) != 0) _exit(126);
-        }
-        if (cfg->cd_cue[0]) setenv("HLE_CDAUDIO_PATH", cfg->cd_cue, 1);
+        if (chdir(game_dir) != 0) _exit(126);
+        if (cue[0]) setenv("HLE_CDAUDIO_PATH", cue, 1);
         if (cfg->dplay_host[0]) setenv("PCRECOMP_DPLAY_HOST", cfg->dplay_host, 1);
         if (cfg->dplay_port > 0) {
             char pbuf[32];
@@ -612,7 +700,7 @@ int ogb_gui_run_setup(ogb_config_t *cfg, int is_cc, const char *dump_ppm) {
     set_status(&u, 0, "Select your retail/Steam/GOG install folder or import a retail ISO / BIN+CUE.");
 
     int running = 1;
-    int launched = 0;
+    int result = 0;
     while (running) {
         u.clicked = 0;
         if (!headless) {
@@ -649,64 +737,11 @@ int ogb_gui_run_setup(ogb_config_t *cfg, int is_cc, const char *dump_ppm) {
                    "Type/paste path or click Select Install Folder / Import ISO...");
 
         if (draw_button(&u, 34, 170, 185, 34, "Select Install Folder...", 0, 1)) {
-            char picked[1024] = "";
-            ogb_pick_result_t pr = ogb_pick_folder("Select Galactic Battlegrounds Folder",
-                                                   cfg->game_dir, picked, sizeof picked);
-            if (pr == OGB_PICK_OK) {
-                ogb_inspect_dir(picked, cfg->cd_cue, &rep);
-                if (rep.has_installshield_cab && !rep.has_base_data) {
-                    char dest[1024], err[256] = "";
-                    ogb_default_data_dir(dest, sizeof dest);
-                    prog_ud_t pu = { &u, 0 };
-                    int n = ogb_import_folder(picked, dest, gui_progress_cb, &pu, err, sizeof err);
-                    u.prog_active = 0;
-                    if (n >= 0) {
-                        snprintf(cfg->game_dir, sizeof cfg->game_dir, "%s", dest);
-                        ogb_inspect_dir(cfg->game_dir, cfg->cd_cue, &rep);
-                        char msg[256];
-                        snprintf(msg, sizeof msg, "Extracted %d files from retail disc folder into %.180s", n, dest);
-                        set_status(&u, 1, msg);
-                    } else {
-                        set_status(&u, 3, err);
-                    }
-                } else {
-                    snprintf(cfg->game_dir, sizeof cfg->game_dir, "%s", rep.resolved_dir);
-                    set_status(&u, (rep.has_base_data || rep.has_cc_data) ? 1 : 2,
-                               (rep.has_base_data || rep.has_cc_data)
-                               ? "Game folder verified." : "Folder selected, but Data/GENIE.DAT was not found.");
-                }
-            } else if (pr == OGB_PICK_UNAVAILABLE) {
-                u.focused_input = 0;
-                set_status(&u, 2, "Native dialog unavailable; type or paste the folder path above.");
-            }
+            select_install_folder(&u, cfg, &rep, 0, NULL);
         }
 
         if (draw_button(&u, 229, 170, 215, 34, "Import Retail ISO / BIN+CUE...", 0, 1)) {
-            char iso[1024] = "";
-            ogb_pick_result_t pr = ogb_pick_disc_image("Select Retail ISO / CUE / BIN",
-                                                       cfg->game_dir, iso, sizeof iso);
-            if (pr == OGB_PICK_OK) {
-                char dest[1024];
-                if (cfg->game_dir[0]) snprintf(dest, sizeof dest, "%s", cfg->game_dir);
-                else ogb_default_data_dir(dest, sizeof dest);
-                char cue[1024] = "", err[256] = "";
-                prog_ud_t pu = { &u, 0 };
-                int n = ogb_import_iso(iso, dest, cue, sizeof cue, gui_progress_cb, &pu, err, sizeof err);
-                u.prog_active = 0;
-                if (n >= 0) {
-                    snprintf(cfg->game_dir, sizeof cfg->game_dir, "%s", dest);
-                    if (cue[0]) snprintf(cfg->cd_cue, sizeof cfg->cd_cue, "%s", cue);
-                    ogb_inspect_dir(cfg->game_dir, cfg->cd_cue, &rep);
-                    char msg[256];
-                    snprintf(msg, sizeof msg, "Imported %d files from disc image into %.180s", n, dest);
-                    set_status(&u, 1, msg);
-                } else {
-                    set_status(&u, 3, err);
-                }
-            } else if (pr == OGB_PICK_UNAVAILABLE) {
-                u.focused_input = 0;
-                set_status(&u, 2, "Native dialog unavailable; use ogb-launcher --import-iso <file>.");
-            }
+            select_disc_image(&u, cfg, &rep, 0, NULL);
         }
 
         if (draw_button(&u, 454, 170, 150, 34, "Auto-Detect", 0, 1)) {
@@ -768,8 +803,8 @@ int ogb_gui_run_setup(ogb_config_t *cfg, int is_cc, const char *dump_ppm) {
         }
         if (draw_button(&u, u.w - 310, 424, 175, 36, "Launch Game", 1, data_ok && exe_ok)) {
             snprintf(cfg->game_dir, sizeof cfg->game_dir, "%s", rep.resolved_dir);
-            ogb_config_save(cfg, NULL);
-            launched = 1;
+            save_profile(&u, cfg, NULL);
+            result = 1;
             running = 0;
         }
         if (draw_button(&u, u.w - 125, 424, 105, 36, "Quit", 0, 1)) {
@@ -780,21 +815,22 @@ int ogb_gui_run_setup(ogb_config_t *cfg, int is_cc, const char *dump_ppm) {
         SDL_RenderPresent(u.ren);
 
         if (headless) {
-            save_surface_ppm(u.sw_surf, dump_ppm);
+            result = save_surface_ppm(u.sw_surf, dump_ppm);
+            if (result != 0) fprintf(stderr, "[setup] Could not write %s\n", dump_ppm);
             break;
         }
         SDL_Delay(16);
     }
 
     ui_shutdown(&u);
-    return launched;
+    return result;
 }
 
 /* ============================================================================
  * 2. Standalone Clean-Room Launcher, Asset Importer & Builder GUI
  * ============================================================================ */
 
-int ogb_gui_run_launcher(ogb_config_t *cfg, const char *dump_ppm) {
+int ogb_gui_run_launcher(ogb_config_t *cfg, const char *dump_ppm, const char *cfg_override) {
     ui_ctx_t u;
     int headless = (dump_ppm != NULL);
     if (ui_init(&u, "OpenGalacticBattlegrounds Launcher", 920, 660, headless) != 0) return 1;
@@ -815,6 +851,7 @@ int ogb_gui_run_launcher(ogb_config_t *cfg, const char *dump_ppm) {
     set_status(&u, 0, "Clean-room launcher: select your retail install folder or ISO, build locally if needed, and play.");
 
     int running = 1;
+    int result = 0;
     while (running) {
         u.clicked = 0;
         if (!headless) {
@@ -858,64 +895,11 @@ int ogb_gui_run_launcher(ogb_config_t *cfg, const char *dump_ppm) {
                    "Select install folder or import a retail .iso / .cue / .bin...");
 
         if (draw_button(&u, 34, 138, 178, 32, "Select Install Folder...", 0, 1)) {
-            char picked[1024] = "";
-            ogb_pick_result_t pr = ogb_pick_folder("Select Galactic Battlegrounds Folder",
-                                                   cfg->game_dir, picked, sizeof picked);
-            if (pr == OGB_PICK_OK) {
-                ogb_inspect_dir(picked, cfg->cd_cue, &rep);
-                if (rep.has_installshield_cab && !rep.has_base_data) {
-                    char dest[1024], err[256] = "";
-                    ogb_default_data_dir(dest, sizeof dest);
-                    prog_ud_t pu = { &u, 0 };
-                    int n = ogb_import_folder(picked, dest, gui_progress_cb, &pu, err, sizeof err);
-                    u.prog_active = 0;
-                    if (n >= 0) {
-                        snprintf(cfg->game_dir, sizeof cfg->game_dir, "%s", dest);
-                        ogb_inspect_dir(cfg->game_dir, cfg->cd_cue, &rep);
-                        ogb_config_save(cfg, NULL);
-                        set_status(&u, 1, "Extracted retail InstallShield assets to user data directory.");
-                    } else set_status(&u, 3, err);
-                } else {
-                    snprintf(cfg->game_dir, sizeof cfg->game_dir, "%s", rep.resolved_dir);
-                    ogb_config_save(cfg, NULL);
-                    set_status(&u, (rep.has_base_data || rep.has_cc_data) ? 1 : 2,
-                               (rep.has_base_data || rep.has_cc_data)
-                               ? "Game install folder saved and verified."
-                               : "Folder selected (missing Data/GENIE.DAT).");
-                }
-            } else if (pr == OGB_PICK_UNAVAILABLE) {
-                u.focused_input = 0;
-                set_status(&u, 2, "Native dialog unavailable; type or paste the path above.");
-            }
+            select_install_folder(&u, cfg, &rep, 1, cfg_override);
         }
 
         if (draw_button(&u, 222, 138, 210, 32, "Import Retail ISO / BIN+CUE...", 0, 1)) {
-            char iso[1024] = "";
-            ogb_pick_result_t pr = ogb_pick_disc_image("Select Retail ISO / BIN / CUE",
-                                                       cfg->game_dir, iso, sizeof iso);
-            if (pr == OGB_PICK_OK) {
-                char dest[1024];
-                if (cfg->game_dir[0]) snprintf(dest, sizeof dest, "%s", cfg->game_dir);
-                else ogb_default_data_dir(dest, sizeof dest);
-                char cue[1024] = "", err[256] = "";
-                prog_ud_t pu = { &u, 0 };
-                int n = ogb_import_iso(iso, dest, cue, sizeof cue, gui_progress_cb, &pu, err, sizeof err);
-                u.prog_active = 0;
-                if (n >= 0) {
-                    snprintf(cfg->game_dir, sizeof cfg->game_dir, "%s", dest);
-                    if (cue[0]) snprintf(cfg->cd_cue, sizeof cfg->cd_cue, "%s", cue);
-                    ogb_inspect_dir(cfg->game_dir, cfg->cd_cue, &rep);
-                    ogb_config_save(cfg, NULL);
-                    char msg[256];
-                    snprintf(msg, sizeof msg, "Imported %d files from disc image into %.180s", n, dest);
-                    set_status(&u, 1, msg);
-                } else {
-                    set_status(&u, 3, err);
-                }
-            } else if (pr == OGB_PICK_UNAVAILABLE) {
-                u.focused_input = 0;
-                set_status(&u, 2, "Native dialog unavailable; use --import-iso <file> on CLI.");
-            }
+            select_disc_image(&u, cfg, &rep, 1, cfg_override);
         }
 
         if (draw_button(&u, 442, 138, 172, 32, "Select Unwrapped Exe...", 0, 1)) {
@@ -930,7 +914,7 @@ int ogb_gui_run_launcher(ogb_config_t *cfg, const char *dump_ppm) {
                     snprintf(cfg->base_exe, sizeof cfg->base_exe, "%s", ep);
                     set_status(&u, 1, "Saved unwrapped Battlegrounds.exe path.");
                 }
-                ogb_config_save(cfg, NULL);
+                save_profile(&u, cfg, cfg_override);
             }
         }
 
@@ -939,8 +923,8 @@ int ogb_gui_run_launcher(ogb_config_t *cfg, const char *dump_ppm) {
             if (ogb_autodetect_install(found, sizeof found)) {
                 snprintf(cfg->game_dir, sizeof cfg->game_dir, "%s", found);
                 ogb_inspect_dir(cfg->game_dir, cfg->cd_cue, &rep);
-                ogb_config_save(cfg, NULL);
                 set_status(&u, 1, "Auto-detected existing installation.");
+                save_profile(&u, cfg, cfg_override);
             } else {
                 set_status(&u, 2, "No installation auto-detected; pick folder or ISO.");
             }
@@ -985,7 +969,7 @@ int ogb_gui_run_launcher(ogb_config_t *cfg, const char *dump_ppm) {
             if (ogb_pick_folder("Select pcrecomp (pef-tools) Directory",
                                 cfg->pcrecomp_dir, picked, sizeof picked) == OGB_PICK_OK) {
                 snprintf(cfg->pcrecomp_dir, sizeof cfg->pcrecomp_dir, "%s", picked);
-                ogb_config_save(cfg, NULL);
+                save_profile(&u, cfg, cfg_override);
             }
         }
 
@@ -1000,7 +984,7 @@ int ogb_gui_run_launcher(ogb_config_t *cfg, const char *dump_ppm) {
                         && cfg->pcrecomp_dir[0] && cfg->repo_dir[0];
         if (draw_button(&u, u.w - 236, 396, 202, 34, "Build Native Binaries", 0, can_build)) {
             char berr[256] = "";
-            ogb_config_save(cfg, NULL);
+            save_profile(&u, cfg, cfg_override);
             if (run_build_from_gui(&u, cfg, &rep, berr, sizeof berr) == 0) {
                 find_native_binary(cfg, 0, base_bin, sizeof base_bin);
                 find_native_binary(cfg, 1, cc_bin, sizeof cc_bin);
@@ -1020,7 +1004,7 @@ int ogb_gui_run_launcher(ogb_config_t *cfg, const char *dump_ppm) {
         if (draw_button(&u, 498, 506, 160, 28,
                         cfg->fullscreen ? "Display: Fullscreen" : "Display: Windowed", 0, 1)) {
             cfg->fullscreen = !cfg->fullscreen;
-            ogb_config_save(cfg, NULL);
+            save_profile(&u, cfg, cfg_override);
         }
 
         int play_base_ok = (base_bin[0] && rep.has_base_data &&
@@ -1031,7 +1015,7 @@ int ogb_gui_run_launcher(ogb_config_t *cfg, const char *dump_ppm) {
         if (draw_button(&u, 34, 548, 280, 38, "Play Galactic Battlegrounds", 1, play_base_ok)) {
             char lerr[256] = "";
             cfg->last_variant = 0;
-            ogb_config_save(cfg, NULL);
+            save_profile(&u, cfg, cfg_override);
             if (launch_game_process(base_bin, b_info.path, rep.resolved_dir, cfg, lerr, sizeof lerr) == 0) {
                 set_status(&u, 1, "Launched Star Wars: Galactic Battlegrounds.");
             } else set_status(&u, 3, lerr);
@@ -1039,13 +1023,13 @@ int ogb_gui_run_launcher(ogb_config_t *cfg, const char *dump_ppm) {
         if (draw_button(&u, 326, 548, 280, 38, "Play Clone Campaigns", 1, play_cc_ok)) {
             char lerr[256] = "";
             cfg->last_variant = 1;
-            ogb_config_save(cfg, NULL);
+            save_profile(&u, cfg, cfg_override);
             if (launch_game_process(cc_bin, c_info.path, rep.resolved_dir, cfg, lerr, sizeof lerr) == 0) {
                 set_status(&u, 1, "Launched Star Wars: Galactic Battlegrounds: Clone Campaigns.");
             } else set_status(&u, 3, lerr);
         }
         if (draw_button(&u, u.w - 134, 548, 100, 38, "Quit", 0, 1)) {
-            ogb_config_save(cfg, NULL);
+            if (save_profile(&u, cfg, cfg_override) != 0) result = 1;
             running = 0;
         }
 
@@ -1053,12 +1037,15 @@ int ogb_gui_run_launcher(ogb_config_t *cfg, const char *dump_ppm) {
         SDL_RenderPresent(u.ren);
 
         if (headless) {
-            save_surface_ppm(u.sw_surf, dump_ppm);
+            if (save_surface_ppm(u.sw_surf, dump_ppm) != 0) {
+                fprintf(stderr, "[launcher] Could not write %s\n", dump_ppm);
+                result = 1;
+            }
             break;
         }
         SDL_Delay(16);
     }
 
     ui_shutdown(&u);
-    return 0;
+    return result;
 }

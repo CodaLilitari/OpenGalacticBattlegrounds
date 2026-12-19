@@ -94,7 +94,7 @@ whose CodeWarrior traceback tables name 8,359 and 8,281 functions.
       `ogb-launcher-windows-x86_64.zip`, `ogb-launcher-linux-x86_64.tar.gz`,
       `SHA256SUMS.txt`) + built-in first-run retail folder / ISO / BIN+CUE /
       InstallShield CAB asset picker in `swgb_host`, 24/24 `win32hle` selftests
-      and 64 repo tests across Linux and Windows, GitHub Actions CI & release
+      and synthetic regression tests across Linux and Windows, GitHub Actions CI & release
       workflows, and up-to-date Build/Play docs with screenshots.
 
 ## Later

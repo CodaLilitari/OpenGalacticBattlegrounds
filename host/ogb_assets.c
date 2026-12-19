@@ -17,6 +17,7 @@
 
 #ifdef _WIN32
 #include <windows.h>
+#include <direct.h>
 #define OGB_FSEEK64 _fseeki64
 #define OGB_FTELL64 _ftelli64
 #define OGB_STRCASECMP _stricmp
@@ -262,6 +263,13 @@ static int dir_has_cue_file(const char *dir, char *out, size_t out_sz) {
     return found;
 }
 
+static int has_required_file(const char *dir, const char *rel) {
+    char path[1024];
+    struct stat st;
+    return ogb_find_ci(dir, rel, path, sizeof path) && stat(path, &st) == 0 &&
+           S_ISREG(st.st_mode) && st.st_size > 0;
+}
+
 void ogb_inspect_dir(const char *dir, const char *optional_cue, ogb_asset_report_t *out) {
     memset(out, 0, sizeof *out);
     if (!dir || !*dir || !is_dir_path(dir)) {
@@ -285,13 +293,10 @@ void ogb_inspect_dir(const char *dir, const char *optional_cue, ogb_asset_report
     }
     snprintf(out->resolved_dir, sizeof out->resolved_dir, "%s", resolved);
 
-    int has_genie = ogb_find_ci(resolved, "Data/GENIE.DAT", tmp, sizeof tmp) && is_file_path(tmp);
-    int has_lang  = ogb_find_ci(resolved, "language.dll", tmp, sizeof tmp) && is_file_path(tmp);
-    out->has_base_data = (has_genie && has_lang);
-
-    int has_genie_x1 = ogb_find_ci(resolved, "Data/genie_x1.dat", tmp, sizeof tmp) && is_file_path(tmp);
-    int has_lang_x1  = ogb_find_ci(resolved, "language_x1.dll", tmp, sizeof tmp) && is_file_path(tmp);
-    out->has_cc_data = (has_genie_x1 && has_lang_x1);
+    out->has_base_data = has_required_file(resolved, "Data/GENIE.DAT") &&
+                         has_required_file(resolved, "language.dll");
+    out->has_cc_data = has_required_file(resolved, "Data/genie_x1.dat") &&
+                       has_required_file(resolved, "language_x1.dll");
 
     out->has_sound = ogb_find_ci(resolved, "Sound", tmp, sizeof tmp) && is_dir_path(tmp);
     out->has_music_ogg = dir_has_ogg_music(resolved);
@@ -386,8 +391,9 @@ int ogb_autodetect_install(char *out, size_t out_sz) {
 /* ---- Safe relative path normalization ---- */
 static int sanitize_rel_path(const char *raw, char *out, size_t out_sz) {
     char tmp[1024];
+    if (!raw || strlen(raw) >= sizeof tmp) return -1;
     size_t o = 0;
-    for (size_t i = 0; raw[i] && o + 2 < sizeof tmp; i++) {
+    for (size_t i = 0; raw[i]; i++) {
         char c = raw[i];
         if (c == '\\') c = '/';
         if ((unsigned char)c < 0x20u) continue;
@@ -432,37 +438,97 @@ static int sanitize_rel_path(const char *raw, char *out, size_t out_sz) {
     }
     clean[co] = '\0';
     if (co == 0) return -1;
-    snprintf(out, out_sz, "%s", clean);
+    if (co >= out_sz) return -1;
+    memcpy(out, clean, co + 1);
     return 0;
+}
+
+/* Only use directories this import created. Never empty or reuse a shared
+ * work directory from an earlier import. */
+static int reserve_dir(const char *base, char *out, size_t out_sz) {
+    for (int i = 0; i < 10000; ++i) {
+        int n = i ? snprintf(out, out_sz, "%s-%d", base, i)
+                  : snprintf(out, out_sz, "%s", base);
+        if (n < 0 || (size_t)n >= out_sz) return -1;
+#ifdef _WIN32
+        if (_mkdir(out) == 0) return 0;
+#else
+        if (mkdir(out, 0700) == 0) return 0;
+#endif
+        if (errno != EEXIST) return -1;
+    }
+    return -1;
+}
+
+int ogb_new_import_dir(char *out, size_t out_sz) {
+    char base[1024], parent[1024];
+    if (ogb_default_data_dir(base, sizeof base) != 0 ||
+        ogb_abspath(base, base, sizeof base) != 0) return -1;
+    size_t n = strlen(base);
+    while (n > 1 && (base[n-1] == '/' || base[n-1] == '\\')) base[--n] = '\0';
+    path_dirname(base, parent, sizeof parent);
+    if (!*parent || ogb_mkdir_p(parent) != 0) return -1;
+    return reserve_dir(base, out, out_sz);
 }
 
 static int write_file_bytes(const char *dest_root, const char *rel_path,
                             const uint8_t *data, size_t len) {
     char clean[1024];
-    if (sanitize_rel_path(rel_path, clean, sizeof clean) != 0) return -1;
+    if (sanitize_rel_path(rel_path, clean, sizeof clean) != 0 ||
+        strlen(dest_root) + strlen(clean) + 2 > 1200) return -1;
     char full[1200];
     path_join(full, sizeof full, dest_root, clean);
     char parent[1200];
     path_dirname(full, parent, sizeof parent);
     if (ogb_mkdir_p(parent) != 0) return -1;
 
-    FILE *f = fopen(full, "wb");
+    char temp[1300];
+    FILE *f = ogb_start_output(full, temp, sizeof temp);
     if (!f) return -1;
-    if (len > 0 && fwrite(data, 1, len, f) != len) {
-        fclose(f);
-        return -1;
+    int failed = len && fwrite(data, 1, len, f) != len;
+    return ogb_finish_output(f, temp, full, failed);
+}
+
+#ifdef _WIN32
+static HANDLE open_for_identity(const char *path) {
+    return CreateFileA(path, 0, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                       NULL, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, NULL);
+}
+#endif
+
+/* Distinct names can still refer to the same file through hard links. */
+static int same_file_path(const char *src, const char *dst) {
+#ifdef _WIN32
+    HANDLE b = open_for_identity(dst);
+    if (b == INVALID_HANDLE_VALUE) {
+        DWORD err = GetLastError();
+        return (err == ERROR_FILE_NOT_FOUND || err == ERROR_PATH_NOT_FOUND) ? 0 : -1;
     }
-    fclose(f);
-    return 0;
+    HANDLE a = open_for_identity(src);
+    BY_HANDLE_FILE_INFORMATION x, y;
+    int ok = a != INVALID_HANDLE_VALUE && GetFileInformationByHandle(a, &x) &&
+             GetFileInformationByHandle(b, &y);
+    if (a != INVALID_HANDLE_VALUE) CloseHandle(a);
+    CloseHandle(b);
+    if (!ok) return -1;
+    return x.dwVolumeSerialNumber == y.dwVolumeSerialNumber &&
+           x.nFileIndexHigh == y.nFileIndexHigh && x.nFileIndexLow == y.nFileIndexLow;
+#else
+    struct stat a, b;
+    if (stat(dst, &b) != 0) return errno == ENOENT ? 0 : -1;
+    if (stat(src, &a) != 0) return -1;
+    return a.st_dev == b.st_dev && a.st_ino == b.st_ino;
+#endif
 }
 
 static int copy_file_path(const char *src, const char *dst) {
     char parent[1200];
     path_dirname(dst, parent, sizeof parent);
-    if (ogb_mkdir_p(parent) != 0) return -1;
+    if (ogb_mkdir_p(parent) != 0 || same_file_path(src, dst) != 0) return -1;
     FILE *in = fopen(src, "rb");
     if (!in) return -1;
-    FILE *out = fopen(dst, "wb");
+    char temp[1300];
+    FILE *out = ogb_start_output(dst, temp, sizeof temp);
     if (!out) { fclose(in); return -1; }
     uint8_t buf[65536];
     size_t n;
@@ -470,9 +536,9 @@ static int copy_file_path(const char *src, const char *dst) {
     while ((n = fread(buf, 1, sizeof buf, in)) > 0) {
         if (fwrite(buf, 1, n, out) != n) { err = -1; break; }
     }
-    fclose(in);
-    fclose(out);
-    return err;
+    if (ferror(in)) err = -1;
+    if (fclose(in) != 0) err = -1;
+    return ogb_finish_output(out, temp, dst, err);
 }
 
 /* ============================================================================
@@ -612,6 +678,7 @@ int ogb_extract_installshield(const char *hdr_path, const char *dest_dir,
 
     int extracted = 0;
     int split_errors = 0;
+    int failed = 0;
     FILE *cab_files[16];
     memset(cab_files, 0, sizeof cab_files);
 
@@ -623,7 +690,7 @@ int ogb_extract_installshield(const char *hdr_path, const char *dest_dir,
 
         if (major >= 6) {
             size_t ent_off = (size_t)ft_off2 + (size_t)i * 0x57u;
-            if (ent_off + 0x57u > ft_max) break;
+            if (ent_off + 0x57u > ft_max) { failed = 1; break; }
             const uint8_t *e = ft + ent_off;
             flags    = rd16le(e + 0x00);
             exp_sz   = rd64le(e + 0x02);
@@ -635,9 +702,9 @@ int ogb_extract_installshield(const char *hdr_path, const char *dest_dir,
             if (vol == 0) vol = 1;
         } else {
             size_t ptr_off = (size_t)(dir_count + i) * 4u;
-            if (ptr_off + 4u > ft_max) break;
+            if (ptr_off + 4u > ft_max) { failed = 1; break; }
             uint32_t ent_off = rd32le(ft + ptr_off);
-            if (ent_off + 0x1Eu > ft_max) break;
+            if (ent_off + 0x1Eu > ft_max) { failed = 1; break; }
             const uint8_t *e = ft + ent_off;
             name_off = rd32le(e + 0x00);
             dir_idx  = rd32le(e + 0x04);
@@ -649,9 +716,9 @@ int ogb_extract_installshield(const char *hdr_path, const char *dest_dir,
         }
 
         if (flags & 0x0008u) continue; /* invalid / deleted slot */
-        if (name_off == 0 || name_off >= ft_max) continue;
+        if (name_off == 0 || name_off >= ft_max) { failed = 1; break; }
         const char *fname = (const char *)(ft + name_off);
-        if (!*fname) continue;
+        if (!*fname) { failed = 1; break; }
 
         const char *dname = "";
         if (dir_idx < dir_count && (size_t)dir_idx * 4u + 4u <= ft_max) {
@@ -660,8 +727,8 @@ int ogb_extract_installshield(const char *hdr_path, const char *dest_dir,
         }
 
         char rel[1024];
-        if (*dname) snprintf(rel, sizeof rel, "%s/%s", dname, fname);
-        else snprintf(rel, sizeof rel, "%s", fname);
+        int len = snprintf(rel, sizeof rel, "%s%s%s", dname, *dname ? "/" : "", fname);
+        if (len < 0 || (size_t)len >= sizeof rel) { failed = 1; break; }
 
         if (cb) cb((int)i + 1, (int)file_count, rel, ud);
 
@@ -670,7 +737,7 @@ int ogb_extract_installshield(const char *hdr_path, const char *dest_dir,
             split_errors++;
             continue;
         }
-        if (exp_sz > 256ULL * 1024 * 1024 || comp_sz > 256ULL * 1024 * 1024) continue;
+        if (exp_sz > 256ULL * 1024 * 1024 || comp_sz > 256ULL * 1024 * 1024) { failed = 1; break; }
 
         /* Open data<vol>.cab (or hdr_path itself if single-file IS5 .cab) */
         int vslot = (vol < 16) ? (int)vol : 0;
@@ -689,29 +756,29 @@ int ogb_extract_installshield(const char *hdr_path, const char *dest_dir,
         int compressed = (flags & 0x0004u) != 0;
         size_t rsz = compressed ? (size_t)comp_sz : (size_t)exp_sz;
         uint8_t *raw = (uint8_t *)malloc(rsz > 0 ? rsz : 1);
-        if (!raw) continue;
+        if (!raw) { failed = 1; break; }
         if (rsz > 0) {
             if (OGB_FSEEK64(cf, (int64_t)data_off, SEEK_SET) != 0 ||
                 fread(raw, 1, rsz, cf) != rsz) {
                 free(raw);
-                continue;
+                failed = 1;
+                break;
             }
         }
         if (flags & 0x0002u) is_deobfuscate(raw, rsz);
 
-        if (!compressed) {
-            if (write_file_bytes(dest_dir, rel, raw, (size_t)exp_sz) == 0) extracted++;
-            free(raw);
-        } else {
-            uint8_t *out = (uint8_t *)malloc(exp_sz > 0 ? (size_t)exp_sz : 1);
-            if (out) {
-                if (inflate_is_buffer(raw, rsz, out, (size_t)exp_sz, major >= 6) == 0) {
-                    if (write_file_bytes(dest_dir, rel, out, (size_t)exp_sz) == 0) extracted++;
-                }
-                free(out);
-            }
+        uint8_t *data = raw;
+        if (compressed) {
+            data = (uint8_t *)malloc(exp_sz ? (size_t)exp_sz : 1);
+            if (!data || inflate_is_buffer(raw, rsz, data, (size_t)exp_sz, major >= 6) != 0)
+                failed = 1;
             free(raw);
         }
+        if (!failed && write_file_bytes(dest_dir, rel, data, (size_t)exp_sz) != 0)
+            failed = 1;
+        free(data);
+        if (failed) break;
+        extracted++;
     }
 
     for (int i = 0; i < 16; i++) {
@@ -719,8 +786,12 @@ int ogb_extract_installshield(const char *hdr_path, const char *dest_dir,
     }
     free(hdr);
 
-    if (extracted == 0 && split_errors > 0) {
-        if (try_external_unshield(hdr_path, dest_dir) == 0) return 1;
+    if (failed) {
+        set_err(err_buf, err_sz, "Failed to read, decompress or save an InstallShield file");
+        return -1;
+    }
+    if (split_errors > 0) {
+        if (!extracted && try_external_unshield(hdr_path, dest_dir) == 0) return 1;
         set_err(err_buf, err_sz, "InstallShield CAB extraction failed (missing data*.cab volume or split file)");
         return -1;
     }
@@ -744,27 +815,30 @@ typedef struct {
 } iso_disc_t;
 
 static int iso_read_sector(const iso_disc_t *d, uint32_t lba, uint8_t out[2048]) {
-    int64_t off = (int64_t)(d->base_lba + lba) * (int64_t)d->sector_stride + (int64_t)d->data_offset;
+    int64_t off = ((int64_t)d->base_lba + lba) * (int64_t)d->sector_stride + (int64_t)d->data_offset;
     if (OGB_FSEEK64(d->f, off, SEEK_SET) != 0) return -1;
     return fread(out, 1, 2048, d->f) == 2048 ? 0 : -1;
 }
 
 static int parse_cue_sheet(const char *cue_path, char *bin_out, size_t bin_sz,
-                           uint32_t *stride_out, uint32_t *doff_out, int *has_audio_out) {
+                           iso_disc_t *disc) {
     FILE *f = fopen(cue_path, "r");
     if (!f) return -1;
     char cue_dir[1024];
     path_dirname(cue_path, cue_dir, sizeof cue_dir);
 
     char line[1024];
-    char first_bin[1024] = "";
+    char current_file[1024] = "";
+    int reading_data = 0;
+    uint32_t first_sector = 0;
     uint32_t stride = 2352, doff = 16;
     int has_audio = 0, got_data_mode = 0;
 
     while (fgets(line, sizeof line, f)) {
         char *p = line;
         while (*p && isspace((unsigned char)*p)) p++;
-        if (OGB_STRNCASECMP(p, "FILE ", 5) == 0 && !first_bin[0]) {
+        if (OGB_STRNCASECMP(p, "FILE ", 5) == 0) {
+            reading_data = 0;
             char *q = p + 5;
             while (*q && isspace((unsigned char)*q)) q++;
             char name[512] = "";
@@ -785,31 +859,50 @@ static int parse_cue_sheet(const char *cue_path, char *bin_out, size_t bin_sz,
                 }
                 name[n] = '\0';
             }
-            if (name[0]) {
-                if (!ogb_find_ci(cue_dir, name, first_bin, sizeof first_bin)) {
-                    path_join(first_bin, sizeof first_bin, cue_dir, name);
-                }
-            }
+            if (!name[0]) { fclose(f); return -1; }
+            if (!ogb_find_ci(cue_dir, name, current_file, sizeof current_file))
+                path_join(current_file, sizeof current_file, cue_dir, name);
         } else if (OGB_STRNCASECMP(p, "TRACK ", 6) == 0) {
-            if (strstr(p, "AUDIO") || strstr(p, "audio")) {
+            reading_data = 0;
+            char mode[32];
+            if (sscanf(p + 6, "%*u %31s", mode) != 1) continue;
+            if (OGB_STRCASECMP(mode, "AUDIO") == 0) {
                 has_audio = 1;
             } else if (!got_data_mode) {
-                if (strstr(p, "MODE1/2048") || strstr(p, "mode1/2048")) {
-                    stride = 2048; doff = 0; got_data_mode = 1;
-                } else if (strstr(p, "MODE2/2352") || strstr(p, "mode2/2352")) {
-                    stride = 2352; doff = 24; got_data_mode = 1;
-                } else if (strstr(p, "MODE1/2352") || strstr(p, "mode1/2352")) {
-                    stride = 2352; doff = 16; got_data_mode = 1;
+                if (OGB_STRCASECMP(mode, "MODE1/2048") == 0) {
+                    stride = 2048; doff = 0;
+                } else if (OGB_STRCASECMP(mode, "MODE2/2352") == 0) {
+                    stride = 2352; doff = 24;
+                } else if (OGB_STRCASECMP(mode, "MODE1/2352") != 0) {
+                    continue;
                 }
+                if (!current_file[0] || strlen(current_file) >= bin_sz) {
+                    fclose(f);
+                    return -1;
+                }
+                strcpy(bin_out, current_file);
+                got_data_mode = reading_data = 1;
+            }
+        } else if (reading_data && OGB_STRNCASECMP(p, "INDEX ", 6) == 0) {
+            /* INDEX is relative to this FILE. PREGAP does not consume bytes. */
+            unsigned index, mm, ss, ff;
+            if (sscanf(p + 6, "%u %u:%u:%u", &index, &mm, &ss, &ff) != 4 ||
+                mm > 999 || ss >= 60 || ff >= 75) {
+                fclose(f);
+                return -1;
+            }
+            if (index == 1) {
+                first_sector = (mm * 60 + ss) * 75 + ff;
+                reading_data = 0;
             }
         }
     }
     fclose(f);
-    if (!first_bin[0]) return -1;
-    snprintf(bin_out, bin_sz, "%s", first_bin);
-    if (stride_out) *stride_out = stride;
-    if (doff_out) *doff_out = doff;
-    if (has_audio_out) *has_audio_out = has_audio;
+    if (!got_data_mode) return -1;
+    disc->sector_stride = stride;
+    disc->data_offset = doff;
+    disc->base_lba = first_sector;
+    disc->has_audio_tracks = has_audio;
     return 0;
 }
 
@@ -820,8 +913,7 @@ static int iso_open(iso_disc_t *d, const char *image_path, char *out_cue, size_t
     snprintf(bin_path, sizeof bin_path, "%s", image_path);
 
     if (ends_with_ci(image_path, ".cue")) {
-        if (parse_cue_sheet(image_path, bin_path, sizeof bin_path,
-                            &d->sector_stride, &d->data_offset, &d->has_audio_tracks) != 0) {
+        if (parse_cue_sheet(image_path, bin_path, sizeof bin_path, d) != 0) {
             set_err(err_buf, err_sz, "Failed to parse CUE sheet or locate referenced BIN file");
             return -1;
         }
@@ -835,11 +927,13 @@ static int iso_open(iso_disc_t *d, const char *image_path, char *out_cue, size_t
         size_t len = strlen(sib_cue);
         if (len >= 4) strcpy(sib_cue + len - 4, ".cue");
         if (is_file_path(sib_cue)) {
-            int ha = 0;
-            char dummy[1024];
-            if (parse_cue_sheet(sib_cue, dummy, sizeof dummy, NULL, NULL, &ha) == 0 && ha) {
-                d->has_audio_tracks = 1;
-                if (out_cue && out_cue_sz > 0) snprintf(out_cue, out_cue_sz, "%s", sib_cue);
+            char referenced[1024];
+            iso_disc_t layout = {0};
+            if (parse_cue_sheet(sib_cue, referenced, sizeof referenced, &layout) == 0 &&
+                same_file_path(image_path, referenced) == 1) {
+                *d = layout;
+                if (out_cue && out_cue_sz > 0 && d->has_audio_tracks)
+                    snprintf(out_cue, out_cue_sz, "%s", sib_cue);
             }
         }
     }
@@ -956,11 +1050,11 @@ typedef struct {
     size_t cap;
 } iso_list_t;
 
-static void iso_list_push(iso_list_t *list, const char *rel, uint32_t lba, uint32_t size, int is_dir) {
+static int iso_list_push(iso_list_t *list, const char *rel, uint32_t lba, uint32_t size, int is_dir) {
     if (list->count >= list->cap) {
         size_t nc = list->cap ? list->cap * 2 : 256;
         iso_entry_t *ni = (iso_entry_t *)realloc(list->items, nc * sizeof *ni);
-        if (!ni) return;
+        if (!ni) return -1;
         list->items = ni;
         list->cap = nc;
     }
@@ -969,11 +1063,13 @@ static void iso_list_push(iso_list_t *list, const char *rel, uint32_t lba, uint3
     e->lba = lba;
     e->size = size;
     e->is_dir = is_dir;
+    return 0;
 }
 
 static int iso_walk_dir(const iso_disc_t *d, uint32_t dir_lba, uint32_t dir_size,
                         const char *prefix, iso_list_t *out, int depth) {
-    if (depth > 16 || dir_size == 0 || dir_size > 16 * 1024 * 1024) return 0;
+    if (!dir_size) return 0;
+    if (depth > 16 || dir_size > 16 * 1024 * 1024) return -1;
     uint32_t nsec = (dir_size + 2047u) / 2048u;
     uint8_t *buf = (uint8_t *)malloc((size_t)nsec * 2048u);
     if (!buf) return -1;
@@ -992,7 +1088,7 @@ static int iso_walk_dir(const iso_disc_t *d, uint32_t dir_lba, uint32_t dir_size
             pos = ((pos / 2048u) + 1u) * 2048u;
             continue;
         }
-        if (pos + rlen > dir_size || rlen < 34) break;
+        if (pos + rlen > dir_size || rlen < 34) { free(buf); return -1; }
         const uint8_t *rec = buf + pos;
         uint32_t elba  = rd32le(rec + 2);
         uint32_t esize = rd32le(rec + 10);
@@ -1002,21 +1098,20 @@ static int iso_walk_dir(const iso_disc_t *d, uint32_t dir_lba, uint32_t dir_size
         pos += rlen;
 
         if (id_len == 1 && (id[0] == 0x00 || id[0] == 0x01)) continue; /* '.' and '..' */
-        if (33u + id_len > rlen) continue;
+        if (33u + id_len > rlen) { free(buf); return -1; }
 
         char name[256];
         decode_iso_name(id, id_len, d->joliet, name, sizeof name);
         if (!name[0]) continue;
 
         char child[1024];
-        if (prefix && *prefix) snprintf(child, sizeof child, "%s/%s", prefix, name);
-        else snprintf(child, sizeof child, "%s", name);
+        int len = snprintf(child, sizeof child, "%s%s%s", prefix, *prefix ? "/" : "", name);
+        if (len < 0 || (size_t)len >= sizeof child) { free(buf); return -1; }
 
-        if (flags & 0x02u) {
-            iso_walk_dir(d, elba, esize, child, out, depth + 1);
-        } else {
-            iso_list_push(out, child, elba, esize, 0);
-        }
+        int rc = (flags & 0x02u)
+               ? iso_walk_dir(d, elba, esize, child, out, depth + 1)
+               : iso_list_push(out, child, elba, esize, 0);
+        if (rc != 0) { free(buf); return -1; }
     }
     free(buf);
     return 0;
@@ -1027,25 +1122,19 @@ static int iso_extract_entry(const iso_disc_t *d, const iso_entry_t *e, const ch
     path_dirname(dest_path, parent, sizeof parent);
     if (ogb_mkdir_p(parent) != 0) return -1;
 
-    FILE *out = fopen(dest_path, "wb");
+    char temp[1300];
+    FILE *out = ogb_start_output(dest_path, temp, sizeof temp);
     if (!out) return -1;
     uint32_t rem = e->size;
     uint32_t lba = e->lba;
     uint8_t sec[2048];
     while (rem > 0) {
-        if (iso_read_sector(d, lba++, sec) != 0) {
-            fclose(out);
-            return -1;
-        }
         uint32_t take = rem > 2048u ? 2048u : rem;
-        if (fwrite(sec, 1, take, out) != take) {
-            fclose(out);
-            return -1;
-        }
+        if (iso_read_sector(d, lba++, sec) != 0 || fwrite(sec, 1, take, out) != take)
+            return ogb_finish_output(out, temp, dest_path, 1);
         rem -= take;
     }
-    fclose(out);
-    return 0;
+    return ogb_finish_output(out, temp, dest_path, 0);
 }
 
 /* Decide whether an ISO file is a relevant game asset vs InstallShield CAB vs installer junk. */
@@ -1113,139 +1202,251 @@ int ogb_import_iso(const char *image_path, const char *dest_dir,
     }
 
     int extracted = 0;
-    int has_cab = 0;
-    char cab_tmp_dir[1200];
-    path_join(cab_tmp_dir, sizeof cab_tmp_dir, dest_dir, ".ogb_cab_tmp");
+    int result = -1;
+    char cab_tmp_dir[1024] = "";
     char hdr_staged[1200] = "";
+    size_t staged_through = 0;
 
     /* Pass 1: extract loose game files & stage any InstallShield data*.hdr/cab */
     for (size_t i = 0; i < list.count; i++) {
         const iso_entry_t *e = &list.items[i];
         if (cb) cb((int)i + 1, (int)list.count, e->rel, ud);
 
+        char dst[1200];
         if (is_installshield_file(e->rel)) {
-            const char *base = strrchr(e->rel, '/');
-            base = base ? base + 1 : e->rel;
-            char dst[1200];
-            path_join(dst, sizeof dst, cab_tmp_dir, base);
-            if (iso_extract_entry(&disc, e, dst) == 0) {
-                has_cab = 1;
-                if (OGB_STRCASECMP(base, "data1.hdr") == 0) {
-                    snprintf(hdr_staged, sizeof hdr_staged, "%s", dst);
-                } else if (!hdr_staged[0] && OGB_STRCASECMP(base, "data1.cab") == 0) {
-                    snprintf(hdr_staged, sizeof hdr_staged, "%s", dst);
+            if (!cab_tmp_dir[0]) {
+                char base_dir[1200];
+                path_join(base_dir, sizeof base_dir, dest_dir, ".ogb_cab_tmp");
+                if (reserve_dir(base_dir, cab_tmp_dir, sizeof cab_tmp_dir) != 0) {
+                    cab_tmp_dir[0] = '\0';
+                    set_err(err_buf, err_sz, "Unable to reserve a CAB staging folder");
+                    goto cleanup;
                 }
             }
-            continue;
-        }
-
-        char clean[1024];
-        if (sanitize_rel_path(e->rel, clean, sizeof clean) != 0) continue;
-        if (!is_game_asset_rel(clean)) continue;
-
-        char dst[1200];
-        path_join(dst, sizeof dst, dest_dir, clean);
-        if (iso_extract_entry(&disc, e, dst) == 0) {
-            extracted++;
-        }
-    }
-
-    fclose(disc.f);
-    free(list.items);
-
-    /* Pass 2: if InstallShield CABs were found on the disc, extract them into dest_dir */
-    if (has_cab && hdr_staged[0]) {
-        char cab_err[256] = "";
-        int n = ogb_extract_installshield(hdr_staged, dest_dir, cb, ud, cab_err, sizeof cab_err);
-        if (n > 0) {
-            extracted += n;
-        } else if (extracted == 0) {
-            set_err(err_buf, err_sz, cab_err[0] ? cab_err : "InstallShield CAB extraction failed");
-            return -1;
-        }
-    }
-
-    /* Clean up temporary staged CAB directory (only files we created) */
-    if (has_cab) {
-        DIR *td = opendir(cab_tmp_dir);
-        if (td) {
-            struct dirent *de;
-            while ((de = readdir(td)) != NULL) {
-                if (strcmp(de->d_name, ".") == 0 || strcmp(de->d_name, "..") == 0) continue;
-                char p[1200];
-                path_join(p, sizeof p, cab_tmp_dir, de->d_name);
-                remove(p);
+            const char *base = strrchr(e->rel, '/');
+            base = base ? base + 1 : e->rel;
+            if (strlen(cab_tmp_dir) + strlen(base) + 2 > sizeof dst) {
+                set_err(err_buf, err_sz, "CAB staging path too long");
+                goto cleanup;
             }
-            closedir(td);
-            rmdir(cab_tmp_dir);
+            path_join(dst, sizeof dst, cab_tmp_dir, base);
+            if (OGB_STRCASECMP(base, "data1.hdr") == 0 ||
+                (!hdr_staged[0] && OGB_STRCASECMP(base, "data1.cab") == 0))
+                snprintf(hdr_staged, sizeof hdr_staged, "%s", dst);
+        } else {
+            char clean[1024];
+            if (sanitize_rel_path(e->rel, clean, sizeof clean) != 0) {
+                set_err(err_buf, err_sz, "Invalid disc entry path");
+                goto cleanup;
+            }
+            if (!is_game_asset_rel(clean)) continue;
+            if (strlen(dest_dir) + strlen(clean) + 2 > sizeof dst) {
+                set_err(err_buf, err_sz, "Disc output path too long");
+                goto cleanup;
+            }
+            path_join(dst, sizeof dst, dest_dir, clean);
         }
+
+        if (iso_extract_entry(&disc, e, dst) != 0) {
+            if (err_buf && err_sz) snprintf(err_buf, err_sz, "Cannot extract %.180s", e->rel);
+            goto cleanup;
+        }
+        if (is_installshield_file(e->rel)) staged_through = i + 1;
+        else extracted++;
     }
 
-    if (extracted == 0 && !disc.has_audio_tracks) {
-        set_err(err_buf, err_sz, "No Galactic Battlegrounds game assets or CAB archives found on disc");
-        return -1;
+    if (staged_through) {
+        if (!hdr_staged[0]) {
+            set_err(err_buf, err_sz, "Missing InstallShield header or first volume");
+            goto cleanup;
+        }
+        int n = ogb_extract_installshield(hdr_staged, dest_dir, cb, ud, err_buf, err_sz);
+        if (n < 0) goto cleanup;
+        if (!n) {
+            set_err(err_buf, err_sz, "InstallShield archive contained no usable files");
+            goto cleanup;
+        }
+        extracted += n;
     }
-    return extracted;
+
+    if (!extracted && !disc.has_audio_tracks) {
+        set_err(err_buf, err_sz, "No Galactic Battlegrounds game assets or CAB archives found on disc");
+        goto cleanup;
+    }
+    result = extracted;
+
+cleanup:
+    fclose(disc.f);
+    /* Clean only entries we actually wrote into our exclusive directory. */
+    for (size_t i = 0; i < staged_through; ++i) {
+        const char *rel = list.items[i].rel;
+        if (!is_installshield_file(rel)) continue;
+        const char *base = strrchr(rel, '/');
+        char staged[1200];
+        path_join(staged, sizeof staged, cab_tmp_dir, base ? base + 1 : rel);
+        remove(staged);
+    }
+    if (cab_tmp_dir[0]) rmdir(cab_tmp_dir);
+    free(list.items);
+    return result;
 }
 
 /* ============================================================================
  * Recursive Retail / Optical Folder Import
  * ============================================================================ */
 
+/* Resolve symlinks and junctions before comparing whole directory components. */
+static int canonical_dir(const char *path, char *out, size_t cap) {
+#ifdef _WIN32
+    HANDLE h = open_for_identity(path);
+    if (h == INVALID_HANDLE_VALUE) return -1;
+    DWORD n = GetFinalPathNameByHandleA(h, out, (DWORD)cap, 0);
+    CloseHandle(h);
+    return n && n < cap ? 0 : -1;
+#else
+    char *resolved = realpath(path, NULL);
+    if (!resolved) return -1;
+    size_t n = strlen(resolved);
+    if (n < cap) memcpy(out, resolved, n + 1);
+    free(resolved);
+    return n < cap ? 0 : -1;
+#endif
+}
+
+static int at_or_below(const char *path, const char *root) {
+    size_t n = strlen(root);
+#ifdef _WIN32
+    const char sep = '\\';
+    if (OGB_STRNCASECMP(path, root, n) != 0) return 0;
+#else
+    const char sep = '/';
+    if (strncmp(path, root, n) != 0) return 0;
+#endif
+    return path[n] == '\0' || path[n] == sep || (n && root[n - 1] == sep);
+}
+
+/* Check the nearest existing ancestor before creating a new destination.
+ * Recheck its final location after mkdir in case the path contained "..". */
+static int prepare_folder_destination(const char *src, const char *dst,
+                                      char *err_buf, size_t err_sz) {
+    char source[4096], target[4096], probe[1024];
+    if (strlen(dst) >= sizeof probe || canonical_dir(src, source, sizeof source) != 0)
+        goto fail;
+    snprintf(probe, sizeof probe, "%s", dst);
+    struct stat st;
+    int missing = 0;
+    while (stat(probe, &st) != 0) {
+        if (errno != ENOENT) goto fail;
+        char parent[1024];
+        path_dirname(probe, parent, sizeof parent);
+        if (!parent[0]) strcpy(parent, "/");
+#ifdef _WIN32
+        if (strlen(parent) == 2 && parent[1] == ':') strcat(parent, "\\");
+#endif
+        if (!strcmp(parent, probe)) goto fail;
+        strcpy(probe, parent);
+        missing = 1;
+    }
+    if (!S_ISDIR(st.st_mode) || canonical_dir(probe, target, sizeof target) != 0)
+        goto fail;
+    if (at_or_below(target, source)) goto overlap;
+    if (missing) {
+        if (ogb_mkdir_p(dst) != 0 || canonical_dir(dst, target, sizeof target) != 0)
+            goto fail;
+    }
+    if (at_or_below(target, source) || at_or_below(source, target)) goto overlap;
+    int same = same_file_path(src, dst);
+    if (same < 0) goto fail;
+    if (same) goto overlap;
+    return 0;
+
+overlap:
+    set_err(err_buf, err_sz, "Source and destination folders overlap; select a separate destination");
+    return -1;
+fail:
+    set_err(err_buf, err_sz, "Unable to resolve source or create destination folder");
+    return -1;
+}
+
 static int copy_tree_recursive(const char *src_root, const char *rel, const char *dest_root,
-                               int *count, ogb_progress_fn cb, void *ud, int depth) {
-    if (depth > 16) return 0;
+                               int *count, ogb_progress_fn cb, void *ud, int depth,
+                               char *err, size_t err_sz) {
+    if (depth > 16) return -1;
     char cur[1200];
+    if (strlen(src_root) + strlen(rel) + 2 > sizeof cur) return -1;
     if (rel && *rel) path_join(cur, sizeof cur, src_root, rel);
     else snprintf(cur, sizeof cur, "%s", src_root);
 
     DIR *d = opendir(cur);
     if (!d) return -1;
-    struct dirent *de;
-    while ((de = readdir(d)) != NULL) {
+    int rc = -1;
+    for (;;) {
+        errno = 0;
+        struct dirent *de = readdir(d);
+        if (!de) {
+            if (errno == 0) rc = 0;
+#ifdef _WIN32
+            /* MinGW's _findnext can leave ENOENT at end of enumeration. */
+            if (errno == ENOENT) rc = 0;
+#endif
+            break;
+        }
         if (strcmp(de->d_name, ".") == 0 || strcmp(de->d_name, "..") == 0) continue;
         char child_rel[1024];
-        if (rel && *rel) snprintf(child_rel, sizeof child_rel, "%s/%s", rel, de->d_name);
-        else snprintf(child_rel, sizeof child_rel, "%s", de->d_name);
+        int n = snprintf(child_rel, sizeof child_rel, "%s%s%s", rel, *rel ? "/" : "", de->d_name);
+        if (n < 0 || (size_t)n >= sizeof child_rel) break;
 
         char child_src[1200];
+        if (strlen(src_root) + strlen(child_rel) + 2 > sizeof child_src) break;
         path_join(child_src, sizeof child_src, src_root, child_rel);
         struct stat st;
-        if (stat(child_src, &st) != 0) continue;
+        if (stat(child_src, &st) != 0) break;
         if (S_ISDIR(st.st_mode)) {
-            copy_tree_recursive(src_root, child_rel, dest_root, count, cb, ud, depth + 1);
+            if (copy_tree_recursive(src_root, child_rel, dest_root, count, cb, ud, depth + 1, err, err_sz) != 0)
+                break;
         } else if (S_ISREG(st.st_mode)) {
             char clean[1024];
-            if (sanitize_rel_path(child_rel, clean, sizeof clean) != 0) continue;
+            if (sanitize_rel_path(child_rel, clean, sizeof clean) != 0) break;
             if (!is_game_asset_rel(clean)) continue;
             char dst[1200];
+            if (strlen(dest_root) + strlen(clean) + 2 > sizeof dst) break;
             path_join(dst, sizeof dst, dest_root, clean);
             if (cb) cb(*count + 1, 0, clean, ud);
-            if (copy_file_path(child_src, dst) == 0) (*count)++;
+            if (copy_file_path(child_src, dst) != 0) {
+                if (err && err_sz) snprintf(err, err_sz, "Failed to copy %.180s", clean);
+                break;
+            }
+            (*count)++;
         }
     }
-    closedir(d);
-    return 0;
+    if (closedir(d) != 0) rc = -1;
+    return rc;
 }
 
 int ogb_import_folder(const char *src_dir, const char *dest_dir,
                       ogb_progress_fn cb, void *ud,
                       char *err_buf, size_t err_sz) {
-    if (!src_dir || !*src_dir || !is_dir_path(src_dir)) {
+    if (!src_dir || !*src_dir || strlen(src_dir) >= 1024 || !is_dir_path(src_dir)) {
         set_err(err_buf, err_sz, "Source folder does not exist");
         return -1;
     }
-    if (!dest_dir || !*dest_dir || ogb_mkdir_p(dest_dir) != 0) {
-        set_err(err_buf, err_sz, "Unable to create destination folder");
+    if (!dest_dir || !*dest_dir) {
+        set_err(err_buf, err_sz, "Missing destination folder");
         return -1;
     }
 
     ogb_asset_report_t rep;
     ogb_inspect_dir(src_dir, NULL, &rep);
+    if (prepare_folder_destination(rep.resolved_dir, dest_dir, err_buf, err_sz) != 0)
+        return -1;
     int copied = 0;
 
     if (rep.has_base_data || rep.has_cc_data || rep.base_exe.status != OGB_EXE_MISSING) {
-        copy_tree_recursive(rep.resolved_dir, "", dest_dir, &copied, cb, ud, 0);
+        char reason[224] = "";
+        if (copy_tree_recursive(rep.resolved_dir, "", dest_dir, &copied, cb, ud, 0, reason, sizeof reason) != 0) {
+            set_err(err_buf, err_sz, reason[0] ? reason : "Failed to copy assets: check paths and permissions");
+            return -1;
+        }
     }
 
     /* Also extract InstallShield CAB if present in src_dir */
@@ -1257,7 +1458,7 @@ int ogb_import_folder(const char *src_dir, const char *dest_dir,
         char cab_err[256] = "";
         int n = ogb_extract_installshield(hdr, dest_dir, cb, ud, cab_err, sizeof cab_err);
         if (n > 0) copied += n;
-        else if (copied == 0) {
+        else {
             set_err(err_buf, err_sz, cab_err[0] ? cab_err : "InstallShield CAB extraction failed");
             return -1;
         }

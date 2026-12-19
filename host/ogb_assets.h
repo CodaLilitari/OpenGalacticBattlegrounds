@@ -59,6 +59,9 @@ int ogb_find_ci(const char *root, const char *rel_path, char *out, size_t out_sz
  * Returns 1 and writes resolved directory to `out` if a valid install is found. */
 int ogb_autodetect_install(char *out, size_t out_sz);
 
+/* Reserve a fresh user-data destination without reusing an existing install. */
+int ogb_new_import_dir(char *out, size_t out_sz);
+
 /* Copy or stage game assets from an existing folder (e.g. optical drive or
  * retail install) into `dest_dir`. If the folder contains InstallShield
  * data1.hdr/data1.cab archives, extracts them too. Returns number of files

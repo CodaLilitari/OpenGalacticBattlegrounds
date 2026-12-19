@@ -553,9 +553,9 @@ static int resolve_game_from_config(const ogb_config_t *cfg, int is_cc,
             if (exp.status == OGB_EXE_READY_V11 || exp.status == OGB_EXE_OTHER_VERSION) ei = &exp;
         }
         if (ei->status == OGB_EXE_READY_V11 || ei->status == OGB_EXE_OTHER_VERSION) {
-            snprintf(dir_out, dir_sz, "%s", rep.resolved_dir);
-            snprintf(exe_out, exe_sz, "%s", ei->path);
-            return 1;
+            /* Both paths stay valid after the host changes into the game folder. */
+            return ogb_abspath(rep.resolved_dir, dir_out, dir_sz) == 0 &&
+                   ogb_abspath(ei->path, exe_out, exe_sz) == 0;
         }
     }
     return 0;
@@ -617,6 +617,7 @@ int main(int argc, char **argv) {
 
     char resolved_dir[1024] = "";
     char resolved_exe[1024] = "";
+    char resolved_script[1024], resolved_reg[1024];
     if (!exe || force_setup) {
         int ready = (!force_setup && resolve_game_from_config(&cfg, guessed_cc,
                                                               resolved_dir, sizeof resolved_dir,
@@ -637,17 +638,27 @@ int main(int argc, char **argv) {
             }
         }
         exe = resolved_exe;
-        if (resolved_dir[0]) {
-            if (OGB_CHDIR(resolved_dir) != 0) {
-                fprintf(stderr, "[host] warning: chdir(%s) failed\n", resolved_dir);
-            }
+        const char *cue = getenv("HLE_CDAUDIO_PATH");
+        if (!cue) cue = cfg.cd_cue;
+        if ((*cue && ogb_abspath(cue, cfg.cd_cue, sizeof cfg.cd_cue)) ||
+            (script_path && *script_path && ogb_abspath(script_path, resolved_script, sizeof resolved_script)) ||
+            (reg_path && *reg_path && ogb_abspath(reg_path, resolved_reg, sizeof resolved_reg)) ||
+            ogb_abspath(g_frames_dir, g_frames_dir, sizeof g_frames_dir)) {
+            fprintf(stderr, "[host] Could not resolve launch paths\n");
+            return 1;
         }
-        if (cfg.cd_cue[0] && !getenv("HLE_CDAUDIO_PATH")) {
+        if (script_path && *script_path) script_path = resolved_script;
+        if (reg_path && *reg_path) reg_path = resolved_reg;
+        if (*cue) {
 #ifdef _WIN32
-            SetEnvironmentVariableA("HLE_CDAUDIO_PATH", cfg.cd_cue);
+            _putenv_s("HLE_CDAUDIO_PATH", cfg.cd_cue);
 #else
             setenv("HLE_CDAUDIO_PATH", cfg.cd_cue, 1);
 #endif
+        }
+        if (OGB_CHDIR(resolved_dir) != 0) {
+            fprintf(stderr, "[host] chdir(%s) failed\n", resolved_dir);
+            return 1;
         }
         if (cfg.fullscreen) fullscreen = 1;
     }
