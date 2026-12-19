@@ -6,18 +6,23 @@
  * and forwards mouse, keyboard, and cursor state to the lifted game.
  * Headless / scripted mode (--headless, --script <file> or SWGB_SCRIPT): drives
  * deterministic input actions and captures PPM frames for automated testing.
+ * Agent mode (--agent): accept one live action at a time over a local pipe.
  */
 #define _GNU_SOURCE
 #include <ctype.h>
+#include <errno.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #ifdef _WIN32
 #include <direct.h>
+#include <fcntl.h>
+#include <io.h>
 #include <windows.h>
 #define OGB_CHDIR _chdir
 #else
+#include <poll.h>
 #include <unistd.h>
 #define OGB_CHDIR chdir
 #endif
@@ -95,11 +100,11 @@ static int write_ppm(const char *path, const uint8_t *px, int w, int h, int pitc
                 rgb[0] = rgb[1] = rgb[2] = row[x];
             }
         }
-        fwrite(rowbuf, 1, (size_t)w * 3u, f);
+        if (fwrite(rowbuf, 1, (size_t)w * 3u, f) != (size_t)w * 3u) break;
     }
     free(rowbuf);
-    fclose(f);
-    return 0;
+    int failed = ferror(f);
+    return (fclose(f) || failed) ? -1 : 0;
 }
 
 static int is_abs_path(const char *p) {
@@ -108,7 +113,7 @@ static int is_abs_path(const char *p) {
     return isalpha((unsigned char)p[0]) && p[1] == ':';
 }
 
-static void snap_current(const char *name) {
+static int snap_current(const char *name) {
     const uint8_t *px = NULL;
     const uint32_t *pal = NULL;
     int w = 0, h = 0, pitch = 0, bpp = 0;
@@ -116,7 +121,7 @@ static void snap_current(const char *name) {
     if (!hle_dd_frame(&px, &w, &h, &pitch, &bpp, &pal, &seq)) {
         if (!hle_gdi_window_frame(&px, &w, &h, &pitch, &bpp, &seq)) {
             fprintf(stderr, "[script] snap %s: no active frame yet\n", name);
-            return;
+            return -1;
         }
     }
     char path[1200];
@@ -125,7 +130,9 @@ static void snap_current(const char *name) {
     if (write_ppm(path, px, w, h, pitch, bpp, pal) == 0) {
         fprintf(stderr, "[script] snap %dx%d bpp=%d seq=%u frame=%d -> %s\n",
                 w, h, bpp, seq, g_frame_count, path);
+        return 0;
     }
+    return -1;
 }
 
 static void on_frame(const uint8_t *px, int w, int h, int pitch, int bpp) {
@@ -265,7 +272,7 @@ static int parse_key(const char *tok, uint32_t *vk_out, uint32_t *scan_out) {
     return 0;
 }
 
-static void push_ascii_char(char c) {
+static int push_ascii_char(char c) {
     uint32_t vk = 0, scan = 0;
     int shift = 0;
     if (c >= 'a' && c <= 'z') { vk = (uint32_t)(c - 'a' + 'A'); }
@@ -293,7 +300,7 @@ static void push_ascii_char(char c) {
     else if (c == '*') { vk = '8'; shift = 1; }
     else if (c == '(') { vk = '9'; shift = 1; }
     else if (c == ')') { vk = '0'; shift = 1; }
-    else return;
+    else return 0;
 
     if (shift) { push_step(OP_KEYDOWN, 0x10, 0x2A, NULL); push_step(OP_WAIT_MS, 15, 0, NULL); }
     push_step(OP_KEYDOWN, (int)vk, (int)scan, NULL);
@@ -301,6 +308,42 @@ static void push_ascii_char(char c) {
     push_step(OP_KEYUP, (int)vk, (int)scan, NULL);
     if (shift) { push_step(OP_WAIT_MS, 15, 0, NULL); push_step(OP_KEYUP, 0x10, 0x2A, NULL); }
     push_step(OP_WAIT_MS, 25, 0, NULL);
+    return 1;
+}
+
+/* Same guest events and spacing for offline scripts and live requests. */
+static void push_click(int x, int y, int right, int twice) {
+    push_step(OP_MOVE, x, y, NULL);
+    push_step(OP_WAIT_MS, twice ? 40 : 50, 0, NULL);
+    for (int i = 0; i <= twice; i++) {
+        if (i) push_step(OP_WAIT_MS, 40, 0, NULL);
+        push_step(right ? OP_RDOWN : OP_LDOWN, x, y, NULL);
+        push_step(OP_WAIT_MS, twice ? 40 : 70, 0, NULL);
+        push_step(right ? OP_RUP : OP_LUP, x, y, NULL);
+    }
+    push_step(OP_WAIT_MS, 50, 0, NULL);
+}
+
+static void push_drag(int x1, int y1, int x2, int y2, int steps) {
+    push_step(OP_MOVE, x1, y1, NULL);
+    push_step(OP_WAIT_MS, 40, 0, NULL);
+    push_step(OP_LDOWN, x1, y1, NULL);
+    push_step(OP_WAIT_MS, 40, 0, NULL);
+    for (int i = 1; i <= steps; i++) {
+        int xi = x1 + (x2 - x1) * i / steps;
+        int yi = y1 + (y2 - y1) * i / steps;
+        push_step(OP_MOVE, xi, yi, NULL);
+        push_step(OP_WAIT_MS, 30, 0, NULL);
+    }
+    push_step(OP_LUP, x2, y2, NULL);
+    push_step(OP_WAIT_MS, 50, 0, NULL);
+}
+
+static void push_key(int vk, int scan) {
+    push_step(OP_KEYDOWN, vk, scan, NULL);
+    push_step(OP_WAIT_MS, 40, 0, NULL);
+    push_step(OP_KEYUP, vk, scan, NULL);
+    push_step(OP_WAIT_MS, 40, 0, NULL);
 }
 
 static int load_script(const char *path) {
@@ -337,57 +380,15 @@ static int load_script(const char *path) {
         } else if (!strcasecmp(cmd, "lup")) {
             int x = 0, y = 0;
             if (sscanf(rest, "%d %d", &x, &y) == 2) push_step(OP_LUP, x, y, NULL);
-        } else if (!strcasecmp(cmd, "lclick")) {
+        } else if (!strcasecmp(cmd, "lclick") || !strcasecmp(cmd, "rclick") ||
+                   !strcasecmp(cmd, "dblclick")) {
             int x = 0, y = 0;
-            if (sscanf(rest, "%d %d", &x, &y) == 2) {
-                push_step(OP_MOVE, x, y, NULL);
-                push_step(OP_WAIT_MS, 50, 0, NULL);
-                push_step(OP_LDOWN, x, y, NULL);
-                push_step(OP_WAIT_MS, 70, 0, NULL);
-                push_step(OP_LUP, x, y, NULL);
-                push_step(OP_WAIT_MS, 50, 0, NULL);
-            }
-        } else if (!strcasecmp(cmd, "rclick")) {
-            int x = 0, y = 0;
-            if (sscanf(rest, "%d %d", &x, &y) == 2) {
-                push_step(OP_MOVE, x, y, NULL);
-                push_step(OP_WAIT_MS, 50, 0, NULL);
-                push_step(OP_RDOWN, x, y, NULL);
-                push_step(OP_WAIT_MS, 70, 0, NULL);
-                push_step(OP_RUP, x, y, NULL);
-                push_step(OP_WAIT_MS, 50, 0, NULL);
-            }
-        } else if (!strcasecmp(cmd, "dblclick")) {
-            int x = 0, y = 0;
-            if (sscanf(rest, "%d %d", &x, &y) == 2) {
-                push_step(OP_MOVE, x, y, NULL);
-                push_step(OP_WAIT_MS, 40, 0, NULL);
-                push_step(OP_LDOWN, x, y, NULL);
-                push_step(OP_WAIT_MS, 40, 0, NULL);
-                push_step(OP_LUP, x, y, NULL);
-                push_step(OP_WAIT_MS, 40, 0, NULL);
-                push_step(OP_LDOWN, x, y, NULL);
-                push_step(OP_WAIT_MS, 40, 0, NULL);
-                push_step(OP_LUP, x, y, NULL);
-                push_step(OP_WAIT_MS, 50, 0, NULL);
-            }
+            if (sscanf(rest, "%d %d", &x, &y) == 2)
+                push_click(x, y, !strcasecmp(cmd, "rclick"), !strcasecmp(cmd, "dblclick"));
         } else if (!strcasecmp(cmd, "drag")) {
             int x1 = 0, y1 = 0, x2 = 0, y2 = 0, steps = 5;
-            if (sscanf(rest, "%d %d %d %d %d", &x1, &y1, &x2, &y2, &steps) >= 4) {
-                if (steps < 1) steps = 1;
-                push_step(OP_MOVE, x1, y1, NULL);
-                push_step(OP_WAIT_MS, 40, 0, NULL);
-                push_step(OP_LDOWN, x1, y1, NULL);
-                push_step(OP_WAIT_MS, 40, 0, NULL);
-                for (int i = 1; i <= steps; i++) {
-                    int xi = x1 + (x2 - x1) * i / steps;
-                    int yi = y1 + (y2 - y1) * i / steps;
-                    push_step(OP_MOVE, xi, yi, NULL);
-                    push_step(OP_WAIT_MS, 30, 0, NULL);
-                }
-                push_step(OP_LUP, x2, y2, NULL);
-                push_step(OP_WAIT_MS, 50, 0, NULL);
-            }
+            if (sscanf(rest, "%d %d %d %d %d", &x1, &y1, &x2, &y2, &steps) >= 4)
+                push_drag(x1, y1, x2, y2, steps < 1 ? 1 : steps);
         } else if (!strcasecmp(cmd, "wheel")) {
             push_step(OP_WHEEL, atoi(rest), 0, NULL);
         } else if (!strcasecmp(cmd, "keydown") || !strcasecmp(cmd, "keyup") || !strcasecmp(cmd, "key")) {
@@ -399,12 +400,7 @@ static int load_script(const char *path) {
                     if (!scan) scan = pscan;
                     if (!strcasecmp(cmd, "keydown")) push_step(OP_KEYDOWN, (int)vk, (int)scan, NULL);
                     else if (!strcasecmp(cmd, "keyup")) push_step(OP_KEYUP, (int)vk, (int)scan, NULL);
-                    else {
-                        push_step(OP_KEYDOWN, (int)vk, (int)scan, NULL);
-                        push_step(OP_WAIT_MS, 40, 0, NULL);
-                        push_step(OP_KEYUP, (int)vk, (int)scan, NULL);
-                        push_step(OP_WAIT_MS, 40, 0, NULL);
-                    }
+                    else push_key((int)vk, (int)scan);
                 } else {
                     fprintf(stderr, "[script:%d] unknown key '%s'\n", lineno, ktok);
                 }
@@ -507,6 +503,8 @@ static void on_poll(void) {
     }
 }
 
+#include "ogb_agent.h"
+
 static void usage(const char *argv0) {
     fprintf(stderr,
         "Usage: %s [options] [Battlegrounds.exe]\n"
@@ -518,6 +516,7 @@ static void usage(const char *argv0) {
         "  --dump-setup-ui <file.ppm>   Render one headless setup GUI frame to PPM and exit\n"
         "  --fullscreen                 Start fullscreen (default: windowed)\n"
         "  --headless                   Run without opening an SDL window\n"
+        "  --agent                      Live headless stdin/stdout pipe (requires --game-dir and --frames-dir)\n"
         "  --script <file>              Run scripted input commands (or SWGB_SCRIPT env)\n"
         "  --frames-dir <dir>           Output directory for snaps/dumps (default: .)\n"
         "  --dump-all                   Dump every presented frame as frame_NNNN.ppm\n"
@@ -531,12 +530,13 @@ static void usage(const char *argv0) {
         argv0);
 }
 
-static int resolve_game_from_config(const ogb_config_t *cfg, int is_cc,
+static int resolve_game_from_config(const ogb_config_t *cfg, int is_cc, int agent,
                                     char *dir_out, size_t dir_sz,
                                     char *exe_out, size_t exe_sz) {
     const char *cands[3] = { cfg->game_dir, ".", NULL };
     char self_dir[1024] = "";
-    if (ogb_self_dir(self_dir, sizeof self_dir) == 0) cands[2] = self_dir;
+    if (agent) cands[1] = NULL; /* Only the directory explicitly selected by this controller. */
+    else if (ogb_self_dir(self_dir, sizeof self_dir) == 0) cands[2] = self_dir;
 
     for (int i = 0; i < 3; i++) {
         if (!cands[i] || !*cands[i]) continue;
@@ -563,8 +563,10 @@ static int resolve_game_from_config(const ogb_config_t *cfg, int is_cc,
 
 int main(int argc, char **argv) {
     int fullscreen = 0, headless = 0, confine = 1, force_setup = 0;
+    int agent = 0;
     const char *exe = NULL;
     const char *game_dir_arg = NULL;
+    const char *frames_arg = NULL;
     const char *dump_setup_ui = NULL;
     const char *script_path = getenv("SWGB_SCRIPT");
     const char *reg_path = NULL;
@@ -574,6 +576,7 @@ int main(int argc, char **argv) {
     for (int i = 1; i < argc; i++) {
         if (!strcmp(argv[i], "--fullscreen")) fullscreen = 1;
         else if (!strcmp(argv[i], "--headless")) headless = 1;
+        else if (!strcmp(argv[i], "--agent")) agent = 1;
         else if (!strcmp(argv[i], "--setup")) force_setup = 1;
         else if (!strcmp(argv[i], "--dump-all")) g_dump_all = 1;
         else if (!strcmp(argv[i], "--trace-input")) g_trace_input = 1;
@@ -581,7 +584,7 @@ int main(int argc, char **argv) {
         else if (!strcmp(argv[i], "--game-dir") && i + 1 < argc) game_dir_arg = argv[++i];
         else if (!strcmp(argv[i], "--dump-setup-ui") && i + 1 < argc) dump_setup_ui = argv[++i];
         else if (!strcmp(argv[i], "--script") && i + 1 < argc) script_path = argv[++i];
-        else if (!strcmp(argv[i], "--frames-dir") && i + 1 < argc) snprintf(g_frames_dir, sizeof g_frames_dir, "%s", argv[++i]);
+        else if (!strcmp(argv[i], "--frames-dir") && i + 1 < argc) frames_arg = argv[++i];
         else if (!strcmp(argv[i], "--max-frames") && i + 1 < argc) g_max_frames = atoi(argv[++i]);
         else if (!strcmp(argv[i], "--reg") && i + 1 < argc) reg_path = argv[++i];
         else if (!strcmp(argv[i], "--cdrom") && i + 1 < argc) cd_label = argv[++i];
@@ -603,9 +606,32 @@ int main(int argc, char **argv) {
         }
     }
 
-    int guessed_cc = (argv[0] && (strstr(argv[0], "_cc") || strstr(argv[0], "_x1") || strstr(argv[0], "_X1"))) ? 1 : 0;
     ogb_config_t cfg;
-    ogb_config_load(&cfg, NULL);
+    if (agent) {
+        if (!game_dir_arg || !*game_dir_arg || strlen(game_dir_arg) >= sizeof cfg.game_dir ||
+            !frames_arg || !*frames_arg || strlen(frames_arg) >= sizeof g_frames_dir ||
+            exe || force_setup || dump_setup_ui || g_dump_all || (script_path && *script_path)) {
+            fprintf(stderr, "[agent] supply --game-dir and --frames-dir without a script, "
+                            "setup, dump or positional executable\n");
+            return 2;
+        }
+        if (agent_open() < 0) {
+            fprintf(stderr, "[agent] cannot reserve reply pipe\n");
+            return 2;
+        }
+        headless = 1;
+        fullscreen = confine = 0;
+        ogb_config_defaults(&cfg);
+    } else {
+        ogb_config_load(&cfg, NULL);
+    }
+    if (frames_arg) snprintf(g_frames_dir, sizeof g_frames_dir, "%s", frames_arg);
+    /* Ignore edition-like substrings in ancestor directory names. */
+    const char *host = argv[0] ? argv[0] : "";
+    for (const char *p = host; *p; p++)
+        if (*p == '/' || *p == '\\') host = p + 1;
+    int guessed_cc = strstr(host, "_cc") || strstr(host, "_CC") ||
+                     strstr(host, "_x1") || strstr(host, "_X1");
     if (game_dir_arg && *game_dir_arg) {
         snprintf(cfg.game_dir, sizeof cfg.game_dir, "%s", game_dir_arg);
     }
@@ -619,7 +645,7 @@ int main(int argc, char **argv) {
     char resolved_exe[1024] = "";
     char resolved_script[1024], resolved_reg[1024];
     if (!exe || force_setup) {
-        int ready = (!force_setup && resolve_game_from_config(&cfg, guessed_cc,
+        int ready = (!force_setup && resolve_game_from_config(&cfg, guessed_cc, agent,
                                                               resolved_dir, sizeof resolved_dir,
                                                               resolved_exe, sizeof resolved_exe));
         if (!ready) {
@@ -630,7 +656,7 @@ int main(int argc, char **argv) {
             }
             int go = ogb_gui_run_setup(&cfg, guessed_cc, NULL);
             if (go <= 0) return go == 0 ? 0 : 1;
-            if (!resolve_game_from_config(&cfg, guessed_cc,
+            if (!resolve_game_from_config(&cfg, guessed_cc, agent,
                                           resolved_dir, sizeof resolved_dir,
                                           resolved_exe, sizeof resolved_exe)) {
                 fprintf(stderr, "[host] setup completed but game executable could not be resolved\n");
@@ -690,7 +716,10 @@ int main(int argc, char **argv) {
     if (cmdline) hle_set_command_line(cmdline);
     hle_screen_frame_hook = on_frame;
     hle_screen_cursor_hook = cursor_hook;
-    if (g_nsteps > 0) hle_screen_poll_hook = on_poll;
+    if (agent) {
+        agent_cc = is_cc;
+        hle_screen_poll_hook = agent_on_poll;
+    } else if (g_nsteps > 0) hle_screen_poll_hook = on_poll;
     if (g_trace_input) hle_proc_hook = on_proc_msg;
     if (!confine) hle_screen_confine(0);
 

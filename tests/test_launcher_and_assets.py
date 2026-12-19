@@ -303,6 +303,9 @@ def test_build_launcher_iso_cab_and_gui_smoke(tmp_path, launcher):
     with zipfile.ZipFile(pkg_zip, 'r') as zf:
         znames = zf.namelist()
     assert any(n.endswith('/LICENSE') for n in znames)
+    for archive in (names, znames):
+        for path in ('tools/ogb_mcp.py', 'host/ogb_agent.h', 'docs/agent.md'):
+            assert 'OpenGalacticBattlegrounds/' + path in archive
 
     cfg_path = tmp_path / 'cfg.ini'
     env = dict(os.environ)

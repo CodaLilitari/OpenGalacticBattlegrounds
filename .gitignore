@@ -32,3 +32,7 @@ pc_names_*.tsv
 __pycache__/
 *.pyc
 .pytest_cache/
+
+# Local MCP client settings may name private installations.
+/.codex/config.toml
+/.mcp.json

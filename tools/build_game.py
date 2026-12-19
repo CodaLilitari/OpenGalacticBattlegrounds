@@ -620,7 +620,8 @@ def execute_plan(plan, args):
             extra_host_sources.append(hp)
     host_headers = [
         os.path.join(host_dir, h)
-        for h in ('ogb_inflate.h', 'ogb_config.h', 'ogb_assets.h', 'ogb_dialog.h', 'ogb_gui.h')
+        for h in ('ogb_inflate.h', 'ogb_config.h', 'ogb_assets.h', 'ogb_dialog.h', 'ogb_gui.h',
+                  'ogb_agent.h')
         if os.path.isfile(os.path.join(host_dir, h))
     ]
     # Optional eh_shim.c beside host source if win32hle does not define recomp_eh_push yet
