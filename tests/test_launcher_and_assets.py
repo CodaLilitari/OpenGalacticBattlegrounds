@@ -232,6 +232,12 @@ def _make_synthetic_is6_cab(entries):
     return bytes(hdr), bytes(cab)
 
 
+def _saved_path(config, key):
+    # MSYS2 Python prints forward slashes, GetFullPathNameA uses backslashes.
+    values = dict(line.split('=', 1) for line in config.read_text().splitlines() if '=' in line)
+    return Path(values[key])
+
+
 def _prebuilt(name):
     directory = os.environ.get('OGB_TEST_BIN_DIR')
     if directory:
@@ -347,7 +353,7 @@ def test_build_launcher_iso_cab_and_gui_smoke(tmp_path, launcher):
     ], capture_output=True, text=True, check=True, env=env)
     assert (dest2 / 'Data' / 'GENIE.DAT').read_bytes() == genie_bytes
     assert 'CD-Audio CUE:' in res_cue.stdout
-    assert f'cd_cue={cue_path}' in cfg_path.read_text()
+    assert _saved_path(cfg_path, 'cd_cue') == cue_path
 
     # 3. Synthetic InstallShield v6 CAB embedded inside a retail ISO!
     cc_payload = b'SYNTHETIC-CLONE-CAMPAIGNS-DATA-' * 300
@@ -431,8 +437,7 @@ def test_fresh_destination_and_explicit_merge(importer, tmp_path, folder):
     call, src, cfg, image = importer
     args = ['--import-folder', src] if folder else ['--import-iso', image]
     call(*args)
-    selected = next(line[9:] for line in cfg.read_text().splitlines() if line.startswith('game_dir='))
-    staged = Path(selected)
+    staged = _saved_path(cfg, 'game_dir')
     assert staged.is_absolute() and not staged.samefile(src)
     assert (staged / 'Data/GENIE.DAT').read_bytes() == (b'original data' if folder else b'disc data')
     if folder:
@@ -445,7 +450,7 @@ def test_fresh_destination_and_explicit_merge(importer, tmp_path, folder):
     dest = tmp_path / 'new folder'
     dest.mkdir()
     call(*args, '--dest', dest.name)
-    assert f'game_dir={dest}\n' in cfg.read_text()
+    assert _saved_path(cfg, 'game_dir') == dest
     call(*args, '--dest', dest, ok=False)
     call(*args, '--dest', dest, '--merge')
 
@@ -501,7 +506,7 @@ def test_cue_track_offset(importer, tmp_path, gap, ext):
     dest = tmp_path / 'out'
     call('--import-iso', 'test.' + ext, '--dest', dest)
     assert (dest / 'Data/GENIE.DAT').read_bytes() == b'disc data'
-    assert f"cd_cue={tmp_path / 'test.cue'}\n" in cfg.read_text()
+    assert _saved_path(cfg, 'cd_cue') == tmp_path / 'test.cue'
 
 
 

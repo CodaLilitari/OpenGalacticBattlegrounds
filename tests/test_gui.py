@@ -136,7 +136,9 @@ def test_gui_supplement_keeps_selected_install(launch, tmp_path):
     result = launch("iso")
     assert Path(profile(tmp_path)["game_dir"]) == tmp_path / "Game data"
     [staged] = tmp_path.glob("*/MUSIC/Track02.ogg")
-    assert str(staged.parents[1]) in result.stderr
+    prefix = "[setup] Imported 1 files into "
+    reported = next(line[len(prefix):] for line in result.stderr.splitlines() if line.startswith(prefix))
+    assert Path(reported) == staged.parents[1]
 
 
 @pytest.mark.parametrize("setup", [False, True])
