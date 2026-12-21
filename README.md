@@ -103,7 +103,8 @@ The full plan is in [docs/roadmap.md](docs/roadmap.md).
 This repository holds **code and documentation only**. It never ships the
 game's executables, data, art, sound, music, movies or text. It doesn't ship
 anything derived from them either, such as lifted code, disassembly or the
-name tables: the tools rebuild those from your own copies.
+name tables: the tools rebuild those from your own copies. Only the
+screenshots above show any of the game's artwork.
 
 | Build | Notes |
 | --- | --- |

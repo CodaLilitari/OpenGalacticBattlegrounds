@@ -17,6 +17,10 @@ OpenGalacticBattlegrounds is developed by Andrei Kiralv with AI collaborators, c
     host, path-free lift/glue and one-command build pipeline, synthetic
     tests, CI, documentation, and the runtime/lifter work in the fork)
 
+  Coda Lilitari (Coda, via OpenAI Codex) — repository home and collaboration,
+    safe imports and separate launcher profiles, disc-image offsets, launch
+    paths, stale-build checks, Windows and Linux tests, v0.1.1 release checks
+
 These credits are attribution notices under Section 4(d) of the Apache License,
 Version 2.0, and are covered by the OpenGalacticBattlegrounds AI Attribution Addendum
 (LICENSE-ADDENDUM.md).
@@ -27,6 +31,8 @@ Westlake Interactive and published by Aspyr. This project is not affiliated
 with or endorsed by Lucasfilm, LucasArts, Disney, Ensemble Studios, Microsoft,
 Aspyr or Westlake Interactive. It contains none of the game's files: no
 executables, data files, art, sound, music, movies or text, and no tables
-derived from them. Its code and documentation use the game's own function and
-class names where they need to identify code. All trademarks belong to their
+derived from them. The screenshots in docs/screenshots/ show the recompiled
+game running from a purchased copy, and the game artwork in them belongs to
+its owners. The code and documentation use the game's own function and class
+names where they need to identify code. All trademarks belong to their
 respective owners.
