@@ -24,6 +24,7 @@ static void usage(const char *argv0) {
         "  --game-dir <dir>             Pre-fill game directory\n"
         "  --inspect <dir>              Inspect an install folder and print report\n"
         "  --import-iso <iso|cue|bin>   Extract game assets from a retail disc image\n"
+        "                               (once per disc, in order, if the installer spans discs)\n"
         "  --import-folder <dir>        Copy/extract retail folder or CABs\n"
         "  --dest <dir>                 New or empty output folder (default: fresh user folder)\n"
         "  --merge                      Allow replacing files in an explicit --dest\n"
@@ -69,7 +70,8 @@ int main(int argc, char **argv) {
     const char *cfg_override = NULL;
     const char *game_dir_arg = NULL;
     const char *inspect_dir = NULL;
-    const char *import_iso = NULL;
+    const char *discs[OGB_MAX_DISCS];
+    int disc_count = 0;
     const char *import_folder = NULL;
     const char *dest_dir = NULL;
     int merge = 0;
@@ -79,7 +81,8 @@ int main(int argc, char **argv) {
         if (!strcmp(argv[i], "--config") && i + 1 < argc) cfg_override = argv[++i];
         else if (!strcmp(argv[i], "--game-dir") && i + 1 < argc) game_dir_arg = argv[++i];
         else if (!strcmp(argv[i], "--inspect") && i + 1 < argc) inspect_dir = argv[++i];
-        else if (!strcmp(argv[i], "--import-iso") && i + 1 < argc) import_iso = argv[++i];
+        else if (!strcmp(argv[i], "--import-iso") && i + 1 < argc && disc_count < OGB_MAX_DISCS)
+            discs[disc_count++] = argv[++i];
         else if (!strcmp(argv[i], "--import-folder") && i + 1 < argc) import_folder = argv[++i];
         else if (!strcmp(argv[i], "--merge")) merge = 1;
         else if (!strcmp(argv[i], "--dest") && i + 1 < argc) dest_dir = argv[++i];
@@ -92,8 +95,8 @@ int main(int argc, char **argv) {
         }
     }
 
-    if ((merge && (!dest_dir || (!import_iso && !import_folder))) ||
-        (import_iso && import_folder)) {
+    if ((merge && (!dest_dir || (!disc_count && !import_folder))) ||
+        (disc_count && import_folder)) {
         usage(argv[0]);
         return 2;
     }
@@ -112,7 +115,7 @@ int main(int argc, char **argv) {
         return rep.dir_exists ? 0 : 1;
     }
 
-    if (import_iso || import_folder) {
+    if (disc_count || import_folder) {
         char dst[1024], cue[1024] = "", err[256] = "";
         if (dest_dir) {
             if (ogb_abspath(dest_dir, dst, sizeof dst) != 0) {
@@ -127,8 +130,8 @@ int main(int argc, char **argv) {
             fprintf(stderr, "[import] Unable to reserve a fresh user data directory\n");
             return 1;
         }
-        int n = import_iso
-            ? ogb_import_iso(import_iso, dst, cue, sizeof cue, cli_progress, NULL, err, sizeof err)
+        int n = disc_count
+            ? ogb_import_discs(discs, disc_count, dst, cue, sizeof cue, cli_progress, NULL, err, sizeof err)
             : ogb_import_folder(import_folder, dst, cli_progress, NULL, err, sizeof err);
         if (n < 0) {
             fprintf(stderr, "[import] failed: %s\n", err);

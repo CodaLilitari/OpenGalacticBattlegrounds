@@ -1,0 +1,18 @@
+/*
+ * ogb.rc - The manifest of our Windows programs. It makes UTF-8 their code
+ * page, so that every fopen, argument and dialog can hold any folder's name,
+ * whatever language Windows is in (Windows 10 version 1903 and later).
+ */
+1 24 {
+    "<assembly xmlns=""urn:schemas-microsoft-com:asm.v1"" manifestVersion=""1.0"">"
+    "<trustInfo xmlns=""urn:schemas-microsoft-com:asm.v3""><security><requestedPrivileges>"
+    "<requestedExecutionLevel level=""asInvoker"" uiAccess=""false""/>"
+    "</requestedPrivileges></security></trustInfo>"
+    "<compatibility xmlns=""urn:schemas-microsoft-com:compatibility.v1""><application>"
+    "<supportedOS Id=""{8e0f7a12-bfb3-4fe8-b9a5-48fd50a15a9a}""/>"
+    "</application></compatibility>"
+    "<application xmlns=""urn:schemas-microsoft-com:asm.v3""><windowsSettings>"
+    "<activeCodePage xmlns=""http://schemas.microsoft.com/SMI/2019/WindowsSettings"">UTF-8</activeCodePage>"
+    "</windowsSettings></application>"
+    "</assembly>"
+}

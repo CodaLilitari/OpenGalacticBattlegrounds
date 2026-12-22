@@ -62,27 +62,33 @@ int ogb_autodetect_install(char *out, size_t out_sz);
 /* Reserve a fresh user-data destination without reusing an existing install. */
 int ogb_new_import_dir(char *out, size_t out_sz);
 
+/* Returned by the imports below when an InstallShield set goes on in a
+ * cabinet that was not given, which is how sets span discs. Nothing from the
+ * set has been written. Import again with the next disc as well. */
+#define OGB_NEED_DISC (-2)
+#define OGB_MAX_DISCS 8
+
 /* Copy or stage game assets from an existing folder (e.g. optical drive or
- * retail install) into `dest_dir`. If the folder contains InstallShield
- * data1.hdr/data1.cab archives, extracts them too. Returns number of files
- * written (>= 0), or negative on error (details in `err_buf`). */
+ * retail install) into `dest_dir`. If the folder holds an InstallShield set
+ * (data1.hdr and its data*.cab files), unpacks that too. Returns number of
+ * files written (>= 0), or negative on error (details in `err_buf`). */
 int ogb_import_folder(const char *src_dir, const char *dest_dir,
                       ogb_progress_fn cb, void *ud,
                       char *err_buf, size_t err_sz);
 
-/* Import game assets from a retail `.iso`, raw `.bin`, or `.cue` disc image
- * into `dest_dir`. Supports ISO9660 + Joliet (2048-byte ISO, 2352-byte Mode 1
- * and Mode 2/XA Form 1 BIN/CUE) and extracts embedded InstallShield v5/v6/v7
- * CABs automatically. If the `.cue` includes Red Book CD-Audio tracks, writes
- * the `.cue` path to `out_cue` (when non-NULL). Returns extracted file count
- * (>= 0), or negative on error. */
-int ogb_import_iso(const char *image_path, const char *dest_dir,
-                   char *out_cue, size_t out_cue_sz,
-                   ogb_progress_fn cb, void *ud,
-                   char *err_buf, size_t err_sz);
+/* Import game assets from retail `.iso`, raw `.bin`, or `.cue` disc images
+ * into `dest_dir`: one disc, or all the discs of a set in order. Reads
+ * ISO9660 + Joliet (2048-byte ISO, 2352-byte Mode 1 and Mode 2/XA Form 1
+ * BIN/CUE) and unpacks the InstallShield sets on them. If a `.cue` lists Red
+ * Book CD-Audio tracks, writes the first such path to `out_cue` (when
+ * non-NULL). Returns extracted file count (>= 0), or negative on error. */
+int ogb_import_discs(const char *const *images, int count, const char *dest_dir,
+                     char *out_cue, size_t out_cue_sz,
+                     ogb_progress_fn cb, void *ud,
+                     char *err_buf, size_t err_sz);
 
-/* Extract an InstallShield v5/v6/v7 CAB set (`hdr_path` + sibling `data*.cab`)
- * directly into `dest_dir`. Exposed for direct testing and CLI tools. */
+/* Unpack an InstallShield set (`hdr_path` + sibling `data*.cab`) directly
+ * into `dest_dir`. Exposed for direct testing and CLI tools. */
 int ogb_extract_installshield(const char *hdr_path, const char *dest_dir,
                               ogb_progress_fn cb, void *ud,
                               char *err_buf, size_t err_sz);

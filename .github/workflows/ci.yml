@@ -9,11 +9,15 @@ on:
     branches:
       - main
   workflow_dispatch:
+  workflow_call:          # release.yml publishes the packages made here
+
+permissions:
+  contents: read
 
 jobs:
   linux:
-    name: Linux tests, launcher build, and repo audit
-    runs-on: ubuntu-latest
+    name: Linux tests, launcher package, and repo audit
+    runs-on: ubuntu-22.04 # the oldest glibc that the package has to run with
     steps:
       - name: Checkout OpenGalacticBattlegrounds
         uses: actions/checkout@v4
@@ -28,11 +32,11 @@ jobs:
           ref: pef-tools
           path: pcrecomp
 
-      - name: Install SDL2 and fonts
+      - name: Install SDL2, fonts, and unshield to compare our CAB reader with
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            gcc pkgconf libsdl2-dev libsdl2-ttf-dev fonts-liberation
+            gcc pkg-config libsdl2-dev libsdl2-ttf-dev fonts-liberation unshield
 
       - uses: actions/setup-python@v5
         with:
@@ -47,6 +51,17 @@ jobs:
 
       - name: Audit repository for game material or lifted output
         run: python pcrecomp/tools/audit_repo.py ogb
+
+      - name: Package ogb-launcher
+        working-directory: ogb
+        run: |
+          python -I tools/build_launcher.py --target linux64 \
+            --package dist/ogb-launcher-linux-x86_64.tar.gz -o build
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ogb-launcher-linux-x86_64
+          path: ogb/dist/*
 
   windows:
     name: Windows x86_64 UCRT64 launcher and asset tests
@@ -70,26 +85,46 @@ jobs:
             mingw-w64-ucrt-x86_64-python
             mingw-w64-ucrt-x86_64-python-pytest
 
-      - name: Build and run C asset/ISO/inflate selftest
+      - name: Get SDL's own Windows builds
         run: |
           set -eu
-          mkdir -p build
-          gcc -O1 -Wall -Wextra -Werror -Ihost \
-            tests/test_host_assets.c host/ogb_inflate.c host/ogb_config.c host/ogb_assets.c \
-            -o build/test_host_assets.exe
-          env -u TMPDIR ./build/test_host_assets.exe build/ci_test_tmp
+          mkdir -p build/sdl
+          cd build/sdl
+          curl -fsSLO https://github.com/libsdl-org/sdl2-compat/releases/download/release-2.32.76/sdl2-compat-2.32.76-win32-x64.zip
+          curl -fsSLO https://github.com/libsdl-org/SDL_ttf/releases/download/release-2.24.0/SDL2_ttf-2.24.0-win32-x64.zip
+          sha256sum -c <<'EOF'
+          df6efea7551c0448cf00e598ecf99ef3cd8a499b239f4594d7e4f6ffaecb5756  sdl2-compat-2.32.76-win32-x64.zip
+          8d72240aafc783d37d6cf960b1a2138e6ca4eb0c1b5b9a9e71ea299d1ef27ef9  SDL2_ttf-2.24.0-win32-x64.zip
+          EOF
+          for z in *.zip; do python -m zipfile -e "$z" .; done
 
-      - name: Build ogb-launcher.exe and smoke test headless UI
+      - name: Package ogb-launcher, and start it with nothing but Windows on the path
         run: |
           set -eu
-          python -I tools/build_launcher.py --target win64 -o build
-          env -u TMPDIR ./build/bin/win64/ogb-launcher.exe --dump-ui build/launcher_win.ppm
-          test -s build/launcher_win.ppm
+          python -I tools/build_launcher.py --target win64 -o build \
+            --extra-dll build/sdl/SDL2.dll --extra-dll build/sdl/SDL3.dll --extra-dll build/sdl/SDL2_ttf.dll \
+            --package dist/ogb-launcher-windows-x86_64.zip
+          python -m zipfile -e dist/ogb-launcher-windows-x86_64.zip build/unpacked
+          cd build/unpacked/OpenGalacticBattlegrounds
+          env -u TMPDIR PATH=/c/Windows/System32 ./ogb-launcher.exe --dump-ui ../launcher.ppm
+          test -s ../launcher.ppm
 
-      - name: Run Windows importer, GUI and build cache regression tests
+      - name: Test the packaged launcher
+        run: |
+          set -eu
+          export OGB_TEST_BIN_DIR=build/unpacked/OpenGalacticBattlegrounds
+          env -u TMPDIR python -I -m pytest -v tests/test_launcher_and_assets.py tests/test_installshield.py \
+            --deselect tests/test_launcher_and_assets.py::test_c_host_assets_selftest
+
+      - name: Test the C modules, the GUI and the build cache
         run: |
           set -eu
           env -u TMPDIR python -I -m pytest -v \
-            tests/test_launcher_and_assets.py tests/test_gui.py \
+            tests/test_launcher_and_assets.py::test_c_host_assets_selftest tests/test_gui.py \
             tests/test_build_game.py::test_compile_cache_tracks_flags_and_compiler \
             tests/test_build_game.py::test_compile_cache_retries_after_failed_overwrite
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ogb-launcher-windows-x86_64
+          path: dist/*

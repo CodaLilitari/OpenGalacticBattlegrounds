@@ -6,7 +6,11 @@ import time
 
 import pytest
 
+from installshield import make_set
 import test_launcher_and_assets as assets
+
+GAME = "Gáme дата"      # letters that share no Windows code page but UTF-8
+CAB_FILES = [("Game\\Data", "GENIE.DAT", b"new data", "stored"), ("Game", "language.dll", b"new language", "stored")]
 
 
 @pytest.fixture(scope="module")
@@ -22,6 +26,10 @@ def driver(tmp_path_factory):
     host = Path(assets.HOST_DIR)
     sources = [host / name for name in build.LAUNCHER_SOURCES
                if name not in ("ogb_launcher.c", "ogb_dialog.c")]
+    if tc["exe_ext"]:
+        _, res, cmd, _ = build.build_game.windows_resource_task(tc["cc"], str(host), str(out) + ".res.o")
+        subprocess.run(cmd, check=True)
+        sources.append(res)
     subprocess.run([
         tc["cc"], *tc["cflags"], "-I" + str(host), Path(__file__).with_name("test_gui_driver.c"),
         *sources, *tc["link_flags"], *tc["sdl_ldflags"], *tc["sys_libs"], "-o", out,
@@ -31,7 +39,7 @@ def driver(tmp_path_factory):
 
 @pytest.fixture
 def launch(driver, tmp_path):
-    game = tmp_path / "Game data"
+    game = tmp_path / GAME
     (game / "Data").mkdir(parents=True)
     (game / "Data/GENIE.DAT").write_bytes(b"original data")
     (game / "language.dll").write_bytes(b"original language")
@@ -40,8 +48,8 @@ def launch(driver, tmp_path):
     alt = tmp_path / "alternate.ini"
     # A prebuilt Windows driver can be on a different drive from pytest's temp directory.
     binary = os.path.relpath(driver, tmp_path) if driver.drive == tmp_path.drive else str(driver)
-    alt.write_text("game_dir=Game data\nfullscreen=0\ncd_cue=audio.cue\n"
-                   f"base_bin={binary}\n")
+    alt.write_text(f"game_dir={GAME}\nfullscreen=0\ncd_cue=audio.cue\n"
+                   f"base_bin={binary}\n", encoding="utf-8")
     default = tmp_path / "default.ini"
     marker = b"game_dir=other install\nfullscreen=0\n"
     default.write_bytes(marker)
@@ -53,14 +61,14 @@ def launch(driver, tmp_path):
         if setup:
             env["OGB_TEST_SETUP"] = "1"
         result = subprocess.run([driver, "--config", alt.name, *args], cwd=tmp_path,
-                                capture_output=True, text=True, env=env, timeout=10, check=check)
+                                capture_output=True, encoding="utf-8", env=env, timeout=10, check=check)
         assert default.read_bytes() == marker
         return result
     return run
 
 
 def profile(tmp_path):
-    lines = (tmp_path / "alternate.ini").read_text().splitlines()
+    lines = (tmp_path / "alternate.ini").read_text("utf-8").splitlines()
     return dict(line.split("=", 1) for line in lines if "=" in line)
 
 
@@ -75,14 +83,14 @@ def test_gui_alternate_profile(launch, tmp_path):
 
 @pytest.mark.parametrize("absolute", [False, True])
 def test_gui_launch_paths(launch, driver, tmp_path, absolute):
-    game = tmp_path / "Game data"
+    game = tmp_path / GAME
     launch("play", "--game-dir", game if absolute else game.name)
     # Windows CreateProcess returns before the recorder has necessarily run.
     record = game / "record.txt"
     deadline = time.monotonic() + 5
     while not record.exists() and time.monotonic() < deadline:
         time.sleep(0.02)
-    exe, cue = map(Path, record.read_text().splitlines())
+    exe, cue = map(Path, record.read_text("utf-8").splitlines())
     assert exe.is_absolute() and exe.samefile(game / "Battlegrounds.exe")
     assert cue.is_absolute() and cue.samefile(tmp_path / "audio.cue")
     saved = profile(tmp_path)
@@ -101,12 +109,8 @@ def test_gui_import_stages_separately(launch, tmp_path, setup, action):
     else:
         folder = tmp_path / "Cab"
         folder.mkdir()
-        hdr, cab = assets._make_synthetic_is6_cab([
-            ("Game\\Data", "GENIE.DAT", b"new data", False),
-            ("Game", "language.dll", b"new language", False),
-        ])
-        (folder / "data1.hdr").write_bytes(hdr)
-        (folder / "data1.cab").write_bytes(cab)
+        for name, data in make_set(CAB_FILES).items():
+            (folder / name).write_bytes(data)
     before = (tmp_path / "alternate.ini").read_bytes()
     result = launch(action, setup=setup)
     if setup:
@@ -114,10 +118,23 @@ def test_gui_import_stages_separately(launch, tmp_path, setup, action):
         staged = Path(result.stdout.strip())
     else:
         staged = Path(profile(tmp_path)["game_dir"])
-    game = tmp_path / "Game data"
+    game = tmp_path / GAME
     assert (game / "Data/GENIE.DAT").read_bytes() == b"original data"
     assert (game / "language.dll").read_bytes() == b"original language"
     assert staged.is_absolute() and not staged.samefile(game)
+    assert (staged / "Data/GENIE.DAT").read_bytes() == b"new data"
+    assert (staged / "language.dll").read_bytes() == b"new language"
+
+
+def test_gui_asks_for_the_next_disc(launch, tmp_path):
+    files = make_set(CAB_FILES, part_size=90)
+    assert len(files) == 5
+    for number in range(1, 5):
+        contents = {"Setup/" + n: d for n, d in files.items() if n[4] == str(number)}
+        image = tmp_path / ("disc.iso" if number == 1 else "disc%d.iso" % number)
+        image.write_bytes(assets._make_synthetic_iso(contents))
+    launch("iso")
+    staged = Path(profile(tmp_path)["game_dir"])
     assert (staged / "Data/GENIE.DAT").read_bytes() == b"new data"
     assert (staged / "language.dll").read_bytes() == b"new language"
 
@@ -134,7 +151,7 @@ def test_gui_supplement_keeps_selected_install(launch, tmp_path):
         "Game/MUSIC/Track02.ogg": b"synthetic music",
     }))
     result = launch("iso")
-    assert Path(profile(tmp_path)["game_dir"]) == tmp_path / "Game data"
+    assert Path(profile(tmp_path)["game_dir"]) == tmp_path / GAME
     [staged] = tmp_path.glob("*/MUSIC/Track02.ogg")
     prefix = "[setup] Imported 1 files into "
     reported = next(line[len(prefix):] for line in result.stderr.splitlines() if line.startswith(prefix))

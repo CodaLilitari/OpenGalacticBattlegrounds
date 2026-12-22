@@ -17,6 +17,11 @@ int ogb_inflate_raw(const uint8_t *src, size_t src_len,
                     uint8_t *dst, size_t dst_cap,
                     size_t *out_len, size_t *in_consumed);
 
+/* Inflate raw deflate blocks that stop at a sync point instead of a final
+ * block, as the oldest InstallShield 5 cabinets do. `dst_len` is the exact
+ * size to expect. Returns 0 if it was reached at the end of the input. */
+int ogb_inflate_synced(const uint8_t *src, size_t src_len, uint8_t *dst, size_t dst_len);
+
 /* Inflate an RFC 1950 zlib-wrapped stream (2-byte header + raw deflate +
  * 4-byte Adler-32 checksum). Returns 0 on success, negative on error. */
 int ogb_inflate_zlib(const uint8_t *src, size_t src_len,

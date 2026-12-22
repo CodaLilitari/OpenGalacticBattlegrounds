@@ -38,7 +38,7 @@ static int pick_folder_com(const char *title, char *out, size_t out_sz) {
         if (SUCCEEDED(IFileOpenDialog_GetResult(dlg, &item)) && item) {
             PWSTR wpath = NULL;
             if (SUCCEEDED(IShellItem_GetDisplayName(item, SIGDN_FILESYSPATH, &wpath)) && wpath) {
-                WideCharToMultiByte(CP_UTF8, 0, wpath, -1, out, (int)out_sz, NULL, NULL);
+                WideCharToMultiByte(CP_ACP, 0, wpath, -1, out, (int)out_sz, NULL, NULL); /* as fopen reads it: UTF-8, see ogb.rc */
                 CoTaskMemFree(wpath);
                 res = 1;
             }

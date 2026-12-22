@@ -1,118 +1,22 @@
 name: Release (Clean-Room Launcher)
 
 on:
-  workflow_dispatch:
   push:
     tags:
       - "v*"
 
-permissions:
-  contents: write
-
 jobs:
-  audit:
-    name: Verify tests and zero game material before packaging
-    runs-on: ubuntu-latest
-    steps:
-      - name: Checkout OpenGalacticBattlegrounds
-        uses: actions/checkout@v4
-        with:
-          path: ogb
-          fetch-depth: 0
-
-      - name: Checkout pcrecomp (pef-tools)
-        uses: actions/checkout@v4
-        with:
-          repository: CodaLilitari/pcrecomp
-          ref: pef-tools
-          path: pcrecomp
-
-      - name: Install SDL2 and fonts
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends \
-            gcc pkgconf libsdl2-dev libsdl2-ttf-dev fonts-liberation
-
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
-
-      - name: Install Python dependencies
-        run: python -m pip install --upgrade pip -r ogb/requirements.txt
-
-      - name: Run synthetic test suite
-        working-directory: ogb
-        run: python -I -m pytest -v tests
-
-      - name: Audit repository
-        run: python pcrecomp/tools/audit_repo.py ogb
-
-  build-linux:
-    name: Package ogb-launcher (Linux x86_64)
-    needs: audit
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - name: Install SDL2
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends \
-            gcc pkgconf libsdl2-dev libsdl2-ttf-dev fonts-liberation
-      - name: Build and package Linux clean-room launcher
-        run: |
-          python3 -I tools/build_launcher.py --target linux64 \
-            --package dist/ogb-launcher-linux-x86_64.tar.gz -o build
-      - uses: actions/upload-artifact@v4
-        with:
-          name: ogb-launcher-linux-x86_64
-          path: dist/ogb-launcher-linux-x86_64.tar.gz
-
-  build-windows:
-    name: Package ogb-launcher (Windows x86_64)
-    needs: audit
-    runs-on: windows-latest
-    defaults:
-      run:
-        shell: msys2 {0}
-    steps:
-      - uses: actions/checkout@v4
-      - uses: msys2/setup-msys2@v2
-        with:
-          msystem: UCRT64
-          update: true
-          install: >-
-            mingw-w64-ucrt-x86_64-gcc
-            mingw-w64-ucrt-x86_64-pkgconf
-            mingw-w64-ucrt-x86_64-sdl2
-            mingw-w64-ucrt-x86_64-sdl2-ttf
-            mingw-w64-ucrt-x86_64-python
-      - name: Build, bundle UCRT64 runtime DLLs, and package Windows clean-room launcher
-        run: |
-          set -eu
-          python -I tools/build_launcher.py --target win64 -o build
-          DLL_ARGS=()
-          LDD_TARGETS=(build/bin/win64/ogb-launcher.exe)
-          if [ -f /ucrt64/bin/SDL3.dll ]; then
-            DLL_ARGS+=(--extra-dll /ucrt64/bin/SDL3.dll)
-            LDD_TARGETS+=(/ucrt64/bin/SDL3.dll)
-          fi
-          while IFS= read -r dll; do
-            [ -f "$dll" ] && DLL_ARGS+=(--extra-dll "$dll")
-          done < <(ldd "${LDD_TARGETS[@]}" | awk '/\/ucrt64\/bin\// {print $3}' | sort -u)
-          python -I tools/build_launcher.py --target win64 \
-            "${DLL_ARGS[@]}" \
-            --package dist/ogb-launcher-windows-x86_64.zip -o build
-      - uses: actions/upload-artifact@v4
-        with:
-          name: ogb-launcher-windows-x86_64
-          path: dist/ogb-launcher-windows-x86_64.zip
+  test-and-package:
+    uses: ./.github/workflows/ci.yml
 
   publish:
-    name: Create GitHub Release (tags only)
-    if: startsWith(github.ref, 'refs/tags/v')
-    needs: [build-linux, build-windows]
+    name: Create GitHub Release
+    needs: test-and-package
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     steps:
+      - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
           path: artifacts
@@ -123,6 +27,5 @@ jobs:
         run: |
           (cd artifacts && sha256sum ogb-launcher-* > SHA256SUMS.txt)
           gh release create "${GITHUB_REF_NAME}" artifacts/* \
-            --repo "${GITHUB_REPOSITORY}" \
             --title "OpenGalacticBattlegrounds Launcher ${GITHUB_REF_NAME}" \
-            --notes "Clean-room OpenGalacticBattlegrounds Setup, Retail Folder / ISO / BIN+CUE / InstallShield CAB Importer, Local Builder, and Launcher. Contains zero game files or lifted code — bring your own copy of Star Wars: Galactic Battlegrounds."
+            --notes-file "docs/releases/${GITHUB_REF_NAME}.md"

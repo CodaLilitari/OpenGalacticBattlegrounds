@@ -397,10 +397,20 @@ static void stage_media(ui_ctx_t *u, ogb_config_t *cfg, ogb_asset_report_t *rep,
         return;
     }
     prog_ud_t pu = {u, 0};
-    int n = is_iso
-        ? ogb_import_iso(src, dest, cue, sizeof cue, gui_progress_cb, &pu, err, sizeof err)
-        : ogb_import_folder(src, dest, gui_progress_cb, &pu, err, sizeof err);
-    u->prog_active = 0;
+    char more[OGB_MAX_DISCS][1024];
+    const char *discs[OGB_MAX_DISCS] = { src };
+    int n = OGB_NEED_DISC;
+    for (int count = 1; n == OGB_NEED_DISC; count++) {
+        n = is_iso
+            ? ogb_import_discs(discs, count, dest, cue, sizeof cue, gui_progress_cb, &pu, err, sizeof err)
+            : ogb_import_folder(src, dest, gui_progress_cb, &pu, err, sizeof err);
+        u->prog_active = 0;
+        if (!is_iso || count == OGB_MAX_DISCS) break;
+        if (n == OGB_NEED_DISC &&
+            ogb_pick_disc_image("The installer goes on: select the next disc", src,
+                                more[count], sizeof more[count]) != OGB_PICK_OK) break;
+        discs[count] = more[count];
+    }
     if (n < 0) {
         set_status(u, 3, err);
         return;

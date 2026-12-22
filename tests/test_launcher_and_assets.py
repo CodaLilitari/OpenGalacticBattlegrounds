@@ -7,7 +7,6 @@ import subprocess
 import sys
 import tarfile
 import zipfile
-import zlib
 
 import pytest
 
@@ -18,6 +17,7 @@ if TOOLS_DIR not in sys.path:
     sys.path.insert(0, TOOLS_DIR)
 
 import build_launcher  # noqa: E402
+from installshield import make_set  # noqa: E402
 
 
 def _make_synthetic_pe(timestamp=0x3C03FD69, section_name=b'.text'):
@@ -152,89 +152,9 @@ def _iso_to_mode1_bin(iso_bytes):
     return bytes(out)
 
 
-def _make_synthetic_is6_cab(entries):
-    """Build a synthetic InstallShield v6 (data1.hdr + data1.cab) pair.
-
-    `entries`: list of (dir_name, file_name, payload_bytes, compress_bool).
-    """
-    # Unique directories
-    dirs = []
-    dir_idx_map = {}
-    for d, _, _, _ in entries:
-        if d not in dir_idx_map:
-            dir_idx_map[d] = len(dirs)
-            dirs.append(d)
-
-    # Build data1.cab payload
-    cab = bytearray(0x200)
-    struct.pack_into('<I', cab, 0, 0x28635349)   # "ISc("
-    struct.pack_into('<I', cab, 4, 0x01006004)   # IS 6
-
-    file_records = []
-    for d, fn, payload, do_comp in entries:
-        data_off = len(cab)
-        if do_comp:
-            co = zlib.compressobj(level=6, method=zlib.DEFLATED, wbits=-15)
-            comp = co.compress(payload) + co.flush()
-            chunked = struct.pack('<H', len(comp)) + comp
-            cab.extend(chunked)
-            flags = 0x0004
-            comp_sz = len(chunked)
-        else:
-            cab.extend(payload)
-            flags = 0x0000
-            comp_sz = len(payload)
-        file_records.append((dir_idx_map[d], fn, flags, len(payload), comp_sz, data_off))
-
-    # Build file table: [dir_offsets][file_descriptors (0x57 each)][strings]
-    ft_off2 = len(dirs) * 4
-    strings_start = ft_off2 + len(file_records) * 0x57
-    str_blob = bytearray()
-    dir_offs = []
-    for d in dirs:
-        dir_offs.append(strings_start + len(str_blob))
-        str_blob.extend(d.encode('ascii') + b'\x00')
-    name_offs = []
-    for _, fn, _, _, _, _ in file_records:
-        name_offs.append(strings_start + len(str_blob))
-        str_blob.extend(fn.encode('ascii') + b'\x00')
-
-    ft = bytearray()
-    for do in dir_offs:
-        ft.extend(struct.pack('<I', do))
-    for idx, (didx, _, flags, exp_sz, comp_sz, data_off) in enumerate(file_records):
-        rec = bytearray(0x57)
-        struct.pack_into('<H', rec, 0x00, flags)
-        struct.pack_into('<Q', rec, 0x02, exp_sz)
-        struct.pack_into('<Q', rec, 0x0A, comp_sz)
-        struct.pack_into('<Q', rec, 0x12, data_off)
-        struct.pack_into('<I', rec, 0x3A, name_offs[idx])
-        struct.pack_into('<H', rec, 0x3E, didx)
-        struct.pack_into('<H', rec, 0x55, 1)  # volume 1 -> data1.cab
-        ft.extend(rec)
-    ft.extend(str_blob)
-
-    # Build data1.hdr
-    cab_desc_off = 0x200
-    ft_rel = 0x80
-    hdr = bytearray(cab_desc_off + ft_rel + len(ft))
-    struct.pack_into('<I', hdr, 0, 0x28635349)
-    struct.pack_into('<I', hdr, 4, 0x01006004)
-    struct.pack_into('<I', hdr, 12, cab_desc_off)
-    struct.pack_into('<I', hdr, 16, ft_rel + len(ft))
-
-    struct.pack_into('<I', hdr, cab_desc_off + 0x0C, ft_rel)
-    struct.pack_into('<I', hdr, cab_desc_off + 0x14, len(ft))
-    struct.pack_into('<I', hdr, cab_desc_off + 0x1C, len(dirs))
-    struct.pack_into('<I', hdr, cab_desc_off + 0x28, len(file_records))
-    struct.pack_into('<I', hdr, cab_desc_off + 0x2C, ft_off2)
-    hdr[cab_desc_off + ft_rel :] = ft
-    return bytes(hdr), bytes(cab)
-
-
 def _saved_path(config, key):
     # MSYS2 Python prints forward slashes, GetFullPathNameA uses backslashes.
-    values = dict(line.split('=', 1) for line in config.read_text().splitlines() if '=' in line)
+    values = dict(line.split('=', 1) for line in config.read_text('utf-8').splitlines() if '=' in line)
     return Path(values[key])
 
 
@@ -260,6 +180,7 @@ def test_c_host_assets_selftest(tmp_path):
             os.path.join(REPO_ROOT, 'tests', 'test_host_assets.c'),
             os.path.join(HOST_DIR, 'ogb_inflate.c'),
             os.path.join(HOST_DIR, 'ogb_config.c'),
+            os.path.join(HOST_DIR, 'ogb_cab.c'),
             os.path.join(HOST_DIR, 'ogb_assets.c'),
             '-o', str(exe),
         ], check=True)
@@ -289,11 +210,11 @@ def launcher(tmp_path_factory):
 def test_build_launcher_iso_cab_and_gui_smoke(tmp_path, launcher):
     pkg_tgz = tmp_path / 'ogb-launcher-test.tar.gz'
     pkg_zip = tmp_path / 'ogb-launcher-test.zip'
-    build_launcher.package_release(str(pkg_tgz), REPO_ROOT, launcher, ())
+    build_launcher.package_release(str(pkg_tgz), REPO_ROOT, launcher)
     assert os.path.isfile(launcher)
 
     # Also test .zip packaging & audit that archive contains zero game files
-    build_launcher.package_release(str(pkg_zip), REPO_ROOT, launcher, ())
+    build_launcher.package_release(str(pkg_zip), REPO_ROOT, launcher)
     with tarfile.open(pkg_tgz, 'r:gz') as tf:
         names = tf.getnames()
     assert any(n.endswith('/ogb-launcher') or n.endswith('/ogb-launcher.exe') for n in names)
@@ -357,17 +278,14 @@ def test_build_launcher_iso_cab_and_gui_smoke(tmp_path, launcher):
 
     # 3. Synthetic InstallShield v6 CAB embedded inside a retail ISO!
     cc_payload = b'SYNTHETIC-CLONE-CAMPAIGNS-DATA-' * 300
-    hdr_bytes, cab_bytes = _make_synthetic_is6_cab([
-        ('Game\\Data', 'GENIE.DAT', genie_bytes, True),
-        ('Game\\Data', 'genie_x1.dat', cc_payload, True),
-        ('Game', 'language.dll', b'LANG-BASE', False),
-        ('Game', 'language_x1.dll', b'LANG-CC', True),
-        ('Game', 'Battlegrounds.exe', pe_bytes, True),
+    cab_set = make_set([
+        ('Game\\Data', 'GENIE.DAT', genie_bytes),
+        ('Game\\Data', 'genie_x1.dat', cc_payload),
+        ('Game', 'language.dll', b'LANG-BASE', 'stored'),
+        ('Game', 'language_x1.dll', b'LANG-CC'),
+        ('Game', 'Battlegrounds.exe', pe_bytes),
     ])
-    cab_iso = _make_synthetic_iso({
-        'Setup/data1.hdr': hdr_bytes,
-        'Setup/data1.cab': cab_bytes,
-    }, joliet=True)
+    cab_iso = _make_synthetic_iso({'Setup/' + n: d for n, d in cab_set.items()}, joliet=True)
     cab_iso_path = tmp_path / 'retail_is6.iso'
     cab_iso_path.write_bytes(cab_iso)
 
@@ -390,6 +308,30 @@ def test_build_launcher_iso_cab_and_gui_smoke(tmp_path, launcher):
     raw = ppm.read_bytes()
     assert raw.startswith(b'P6\n920 660\n255\n')
     assert len(raw) > 920 * 660 * 3
+
+
+def test_packages_carry_the_licences_of_their_libraries(tmp_path):
+    exe = tmp_path / 'ogb-launcher.exe'
+    dlls = [tmp_path / name for name in build_launcher.DLL_LICENSES]
+    for f in [exe, *dlls]:
+        f.write_bytes(b'MZ')
+    pkg = tmp_path / 'p.zip'
+    build_launcher.package_release(str(pkg), REPO_ROOT, str(exe), map(str, dlls))
+    with zipfile.ZipFile(pkg) as zf:
+        packed = {n.split('/', 1)[1] for n in zf.namelist()}
+    texts = {'licenses/' + f.name for f in Path(REPO_ROOT, 'licenses').iterdir()}
+    assert {'SDL2.dll', 'SDL3.dll', 'SDL2_ttf.dll'} | texts <= packed
+
+    linux = tmp_path / 'ogb-launcher'
+    linux.write_bytes(b'ELF')
+    build_launcher.package_release(str(tmp_path / 'p.tar.gz'), REPO_ROOT, str(linux))
+    with tarfile.open(tmp_path / 'p.tar.gz') as tf:
+        assert not [n for n in tf.getnames() if 'licenses' in n]
+
+    other = tmp_path / 'libother.dll'
+    other.write_bytes(b'MZ')
+    with pytest.raises(ValueError, match='no licence text'):
+        build_launcher.package_release(str(tmp_path / 'q.zip'), REPO_ROOT, str(exe), [str(other)])
 
 
 def test_launcher_toolchain_resolution():
@@ -422,7 +364,7 @@ def importer(tmp_path, launcher):
         env = dict(os.environ, OGB_CONFIG=str(cfg), OGB_DATA_DIR=str(src))
         before = cfg.read_bytes()
         res = subprocess.run([launcher, *args], cwd=tmp_path, env=env, timeout=10,
-                             capture_output=True, text=True)
+                             capture_output=True, encoding='utf-8')
         assert (res.returncode == 0) == ok, (res.stdout, res.stderr)
         if not ok:
             assert cfg.read_bytes() == before
@@ -455,6 +397,18 @@ def test_fresh_destination_and_explicit_merge(importer, tmp_path, folder):
     call(*args, '--dest', dest, '--merge')
 
 
+def test_folders_with_letters_of_any_language(importer, tmp_path):
+    call, _, cfg, _ = importer
+    src, dest = tmp_path / 'Žółć Игра', tmp_path / '星戦 Ñandú'
+    for name in ('Data/GENIE.DAT', 'language.dll', 'Scenario/Défense à Naboo.scx'):
+        (src / name).parent.mkdir(parents=True, exist_ok=True)
+        (src / name).write_bytes(name.encode())
+    call('--import-folder', src, '--dest', dest)
+    assert (dest / 'Scenario/Défense à Naboo.scx').read_bytes()
+    assert _saved_path(cfg, 'game_dir') == dest
+    assert 'base_data:    yes' in call('--inspect', dest)
+
+
 @pytest.mark.parametrize('folder', [False, True])
 def test_partial_copy_keeps_profile(importer, tmp_path, folder):
     call, src, cfg, image = importer
@@ -474,10 +428,10 @@ def test_cab_owns_its_staging_files(importer, tmp_path, failure):
     marker = dest / '.ogb_cab_tmp' / 'keep.txt'
     marker.parent.mkdir(parents=True)
     marker.write_bytes(b'from earlier run')
-    hdr, cab = _make_synthetic_is6_cab([
-        ('Game', 'language.dll', b'first', False),
-        ('Game\\Data', 'GENIE.DAT', b'last', True),
-    ])
+    hdr, cab = make_set([
+        ('Game', 'language.dll', b'first', 'stored'),
+        ('Game\\Data', 'GENIE.DAT', b'last'),
+    ]).values()
     if failure == 'write-error':
         (dest / 'Data').write_bytes(b'occupied')
     image.write_bytes(_make_synthetic_iso({

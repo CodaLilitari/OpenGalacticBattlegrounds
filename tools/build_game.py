@@ -532,6 +532,13 @@ def compile_parallel(tasks, jobs):
     return len(todo)
 
 
+def windows_resource_task(cc, host_dir, obj):
+    """compile_parallel's entry for host/ogb.rc, the manifest that our Windows programs carry."""
+    src = os.path.join(host_dir, 'ogb.rc')
+    windres = re.sub(r'(gcc|clang|cc)(-posix|-win32)?(\.exe)?$', 'windres', cc)
+    return src, obj, [windres, src, '-O', 'coff', '-o', obj], [src]
+
+
 def _run_cmd(cmd):
     print('+', ' '.join(shlex.quote(c) for c in cmd), flush=True)
     subprocess.run(cmd, check=True)
@@ -614,13 +621,13 @@ def execute_plan(plan, args):
     # inflate, retail folder/ISO/CAB importer, native dialogs, SDL2 setup GUI).
     host_dir = os.path.dirname(plan['host_src'])
     extra_host_sources = []
-    for helper in ('ogb_inflate.c', 'ogb_config.c', 'ogb_assets.c', 'ogb_dialog.c', 'ogb_gui.c'):
+    for helper in ('ogb_inflate.c', 'ogb_config.c', 'ogb_cab.c', 'ogb_assets.c', 'ogb_dialog.c', 'ogb_gui.c'):
         hp = os.path.join(host_dir, helper)
         if os.path.isfile(hp):
             extra_host_sources.append(hp)
     host_headers = [
         os.path.join(host_dir, h)
-        for h in ('ogb_inflate.h', 'ogb_config.h', 'ogb_assets.h', 'ogb_dialog.h', 'ogb_gui.h')
+        for h in ('ogb_inflate.h', 'ogb_config.h', 'ogb_cab.h', 'ogb_assets.h', 'ogb_dialog.h', 'ogb_gui.h')
         if os.path.isfile(os.path.join(host_dir, h))
     ]
     # Optional eh_shim.c beside host source if win32hle does not define recomp_eh_push yet
@@ -703,6 +710,9 @@ def execute_plan(plan, args):
             host_objs.append(obj)
             cmd = [tc['cc']] + tc['host_cflags'] + ['-I' + host_dir, '-I' + gen_dir, '-c', src, '-o', obj]
             host_tasks.append((src, obj, cmd, [src] + hle_headers + gen_headers + host_headers))
+        if plan['target'] == 'win64':
+            host_objs.append(os.path.join(v['obj_gen_dir'], 'host_ogb.res.o'))
+            host_tasks.append(windows_resource_task(tc['cc'], host_dir, host_objs[-1]))
         compile_parallel(host_tasks, plan['jobs'])
 
         link_cmd = (

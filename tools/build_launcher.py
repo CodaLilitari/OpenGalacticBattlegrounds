@@ -32,6 +32,7 @@ import build_game  # noqa: E402
 LAUNCHER_SOURCES = (
     'ogb_inflate.c',
     'ogb_config.c',
+    'ogb_cab.c',
     'ogb_assets.c',
     'ogb_dialog.c',
     'ogb_gui.c',
@@ -41,10 +42,18 @@ LAUNCHER_SOURCES = (
 LAUNCHER_HEADERS = (
     'ogb_inflate.h',
     'ogb_config.h',
+    'ogb_cab.h',
     'ogb_assets.h',
     'ogb_dialog.h',
     'ogb_gui.h',
 )
+
+# The texts in licenses/ that have to travel with each library we pack.
+DLL_LICENSES = {
+    'SDL2.dll': ('SDL.txt',),
+    'SDL3.dll': ('SDL.txt',),
+    'SDL2_ttf.dll': ('SDL2_ttf.txt', 'FreeType.txt', 'HarfBuzz.txt'),
+}
 
 RELEASE_ROOT_FILES = (
     'README.md',
@@ -70,11 +79,7 @@ def resolve_launcher_toolchain(target, cc_override=None, host_platform=None,
     if target == 'win64':
         extra_cflags.append('-DSDL_MAIN_HANDLED')
         exe_ext = '.exe'
-        plat = (host_platform or sys.platform).lower()
-        if not plat.startswith(('win', 'msys', 'cygwin')):
-            sys_libs = ['-static-libgcc', '-lm', '-lcomdlg32', '-lole32', '-lshell32', '-luuid']
-        else:
-            sys_libs = ['-lm', '-lcomdlg32', '-lole32', '-lshell32', '-luuid']
+        sys_libs = ['-static-libgcc', '-lm', '-lcomdlg32', '-lole32', '-lshell32', '-luuid']
     elif target == 'linux32':
         link_flags.append('-no-pie')
         sys_libs = ['-lm']
@@ -103,41 +108,33 @@ def resolve_launcher_toolchain(target, cc_override=None, host_platform=None,
     }
 
 
-def _collect_release_files(repo_root, bin_path, runtime_dlls, extra_dlls):
+def _collect_release_files(repo_root, bin_path, dlls):
     """Return list of (src_path, archive_rel_path) for a clean-room launcher bundle."""
-    entries = []
     root_name = 'OpenGalacticBattlegrounds'
-    entries.append((bin_path, os.path.join(root_name, os.path.basename(bin_path))))
-    seen_dlls = set()
-    for dll in list(runtime_dlls) + list(extra_dlls):
-        if dll and os.path.isfile(dll):
-            bn = os.path.basename(dll)
-            if bn.lower() not in seen_dlls:
-                seen_dlls.add(bn.lower())
-                entries.append((dll, os.path.join(root_name, bn)))
+    entries = [(bin_path, os.path.join(root_name, os.path.basename(bin_path)))]
+    licenses = {'MinGW-w64-runtime.txt'} if bin_path.endswith('.exe') else set()
+    for dll in dlls:
+        name = os.path.basename(dll)
+        if name not in DLL_LICENSES:
+            raise ValueError('%s has no licence text: add it to licenses/ and DLL_LICENSES' % name)
+        licenses.update(DLL_LICENSES[name])
+        entries.append((dll, os.path.join(root_name, name)))
 
-    for fn in RELEASE_ROOT_FILES:
-        p = os.path.join(repo_root, fn)
-        if os.path.isfile(p):
-            entries.append((p, os.path.join(root_name, fn)))
-
+    names = [(fn,) for fn in RELEASE_ROOT_FILES]
+    if licenses:
+        names += [('licenses', fn) for fn in ['README.md'] + sorted(licenses)]
     for sub in ('tools', 'host'):
-        sdir = os.path.join(repo_root, sub)
-        if not os.path.isdir(sdir):
-            continue
-        for fn in sorted(os.listdir(sdir)):
-            if fn.endswith(('.py', '.c', '.h')):
-                p = os.path.join(sdir, fn)
-                if os.path.isfile(p):
-                    entries.append((p, os.path.join(root_name, sub, fn)))
+        names += [(sub, fn) for fn in sorted(os.listdir(os.path.join(repo_root, sub)))
+                  if fn.endswith(('.py', '.c', '.h', '.rc'))]
+    entries += [(os.path.join(repo_root, *n), os.path.join(root_name, *n)) for n in names]
     return entries
 
 
-def package_release(archive_path, repo_root, bin_path, runtime_dlls, extra_dlls=()):
+def package_release(archive_path, repo_root, bin_path, dlls=()):
     """Write a clean-room .zip or .tar.gz release bundle of ogb-launcher."""
     archive_path = os.path.abspath(archive_path)
     os.makedirs(os.path.dirname(archive_path), exist_ok=True)
-    entries = _collect_release_files(repo_root, bin_path, runtime_dlls, extra_dlls)
+    entries = _collect_release_files(repo_root, bin_path, dlls)
 
     if archive_path.endswith('.zip'):
         with zipfile.ZipFile(archive_path, 'w', compression=zipfile.ZIP_DEFLATED) as zf:
@@ -178,6 +175,9 @@ def build_launcher(target='auto', outdir='build', cc=None, sdl2_prefix=None,
         objs.append(obj)
         cmd = [tc['cc']] + tc['cflags'] + ['-I' + host_dir, '-c', src, '-o', obj]
         tasks.append((src, obj, cmd, [src] + headers))
+    if resolved_target == 'win64':
+        objs.append(os.path.join(obj_dir, 'ogb.res.o'))
+        tasks.append(build_game.windows_resource_task(tc['cc'], host_dir, objs[-1]))
 
     njobs = max(1, int(jobs or os.cpu_count() or 4))
     built = build_game.compile_parallel(tasks, njobs)
@@ -188,16 +188,12 @@ def build_launcher(target='auto', outdir='build', cc=None, sdl2_prefix=None,
     subprocess.run(link_cmd, check=True)
     print('[launcher] linked %s' % out_bin, flush=True)
 
-    staged_dlls = []
-    for dll in list(tc['runtime_dlls']) + list(extra_dlls):
-        if dll and os.path.isfile(dll):
-            dst = os.path.join(bin_dir, os.path.basename(dll))
-            if not os.path.exists(dst) or os.path.getmtime(dll) > os.path.getmtime(dst):
-                shutil.copy2(dll, dst)
-            staged_dlls.append(dst)
+    dlls = list(tc['runtime_dlls']) + list(extra_dlls)
+    for dll in dlls:
+        shutil.copy2(dll, bin_dir)
 
     if package_path:
-        pkg = package_release(package_path, repo_root, out_bin, tc['runtime_dlls'], extra_dlls)
+        pkg = package_release(package_path, repo_root, out_bin, dlls)
         print('[launcher] packaged %s' % pkg, flush=True)
 
     return out_bin

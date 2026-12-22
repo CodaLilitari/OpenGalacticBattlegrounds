@@ -12,8 +12,10 @@ ogb_pick_result_t ogb_pick_folder(const char *title, const char *dir, char *out,
 }
 
 ogb_pick_result_t ogb_pick_disc_image(const char *title, const char *dir, char *out, size_t n) {
+    static int asked;
     (void)title; (void)dir;
-    snprintf(out, n, "disc.iso");
+    if (asked++) snprintf(out, n, "disc%d.iso", asked);
+    else snprintf(out, n, "disc.iso");
     return OGB_PICK_OK;
 }
 

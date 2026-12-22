@@ -233,6 +233,15 @@ static int inflate_dynamic(inf_state_t *s) {
     return inflate_codes(s, &lencode, &distcode);
 }
 
+static int inflate_block(inf_state_t *s, uint32_t *last) {
+    uint32_t btype = 0;
+    if (bits(s, 1, last) != 0 || bits(s, 2, &btype) != 0) return -1;
+    if (btype == 0) return inflate_stored(s);
+    if (btype == 1) return inflate_fixed(s);
+    if (btype == 2) return inflate_dynamic(s);
+    return -1;
+}
+
 int ogb_inflate_raw(const uint8_t *src, size_t src_len,
                     uint8_t *dst, size_t dst_cap,
                     size_t *out_len, size_t *in_consumed) {
@@ -246,20 +255,31 @@ int ogb_inflate_raw(const uint8_t *src, size_t src_len,
 
     uint32_t last = 0;
     do {
-        uint32_t btype = 0;
-        if (bits(&s, 1, &last) != 0) return -1;
-        if (bits(&s, 2, &btype) != 0) return -1;
-        int rc = -1;
-        if (btype == 0) rc = inflate_stored(&s);
-        else if (btype == 1) rc = inflate_fixed(&s);
-        else if (btype == 2) rc = inflate_dynamic(&s);
-        else return -1;
+        int rc = inflate_block(&s, &last);
         if (rc != 0) return rc;
     } while (!last);
 
     if (out_len) *out_len = s.out_pos;
     if (in_consumed) *in_consumed = s.in_pos - (size_t)(s.bitcnt / 8);
     return 0;
+}
+
+int ogb_inflate_synced(const uint8_t *src, size_t src_len, uint8_t *dst, size_t dst_len) {
+    if ((!src && src_len > 0) || (!dst && dst_len > 0)) return -1;
+    inf_state_t s;
+    memset(&s, 0, sizeof s);
+    s.in = src;
+    s.in_len = src_len;
+    s.out = dst;
+    s.out_cap = dst_len;
+    while (s.out_pos < dst_len) {
+        uint32_t last = 0;
+        int rc = inflate_block(&s, &last);
+        if (rc != 0) return rc;
+        if (last) s.bitbuf = 0, s.bitcnt = 0; /* the next stream starts on a byte */
+    }
+    /* What may follow is the empty stored block of the last sync point. */
+    return s.in_len - s.in_pos <= 5 ? 0 : -1;
 }
 
 uint32_t ogb_adler32(const uint8_t *buf, size_t len) {
