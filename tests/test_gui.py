@@ -1,6 +1,7 @@
 """Synthetic SDL clicks, picker results and launch arguments. No desktop needed."""
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import time
 
@@ -168,3 +169,25 @@ def test_gui_capture_reports_write_failures(launch, tmp_path, setup):
     assert not bad_path.exists()
     if os.name == "posix" and Path("/dev/full").exists():
         assert launch("dump", "--dump-ui", "/dev/full", setup=setup, check=False).returncode != 0
+
+
+@pytest.mark.skipif(os.name != "nt", reason="only Windows has a folder of fonts that a test can swap")
+def test_gui_regular_and_bold_fonts(launch, tmp_path, monkeypatch):
+    real = Path(os.environ["WINDIR"]) / "Fonts"
+    fonts = tmp_path / "Windows/Fonts"
+    fonts.mkdir(parents=True)
+    monkeypatch.setenv("WINDIR", str(fonts.parent))
+
+    def status_line(*names):                        # the bottom 46 rows of the window
+        for name in names:
+            shutil.copy(real / name, fonts)
+        ppm = tmp_path / "ui.ppm"
+        launch("dump", "--dump-ui", ppm)
+        magic, size, _, pixels = ppm.read_bytes().split(b"\n", 3)
+        assert magic == b"P6"
+        return pixels[-46 * int(size.split()[0]) * 3:]
+
+    blank = status_line()
+    regular = status_line("arial.ttf")
+    assert regular != blank
+    assert status_line("arialbd.ttf") == regular    # a bold font next to it is for headings only

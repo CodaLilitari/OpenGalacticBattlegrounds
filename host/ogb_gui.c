@@ -70,8 +70,9 @@ static int file_exists_ok(const char *p) {
     return p && *p && stat(p, &st) == 0 && S_ISREG(st.st_mode);
 }
 
-static const char *find_ui_font(int bold) {
-    static char win_buf[512];
+/* The path of a font for the launcher's text, or NULL. On Windows it is in buf,
+ * which is the caller's: the regular font and the bold one are used together. */
+static const char *find_ui_font(int bold, char *buf, size_t n) {
 #ifdef _WIN32
     const char *windir = getenv("WINDIR");
     if (!windir || !*windir) windir = "C:\\Windows";
@@ -82,11 +83,11 @@ static const char *find_ui_font(int bold) {
         "lucon.ttf"
     };
     for (int i = 0; i < 4; i++) {
-        snprintf(win_buf, sizeof win_buf, "%s\\Fonts\\%s", windir, names[i]);
-        if (file_exists_ok(win_buf)) return win_buf;
+        snprintf(buf, n, "%s\\Fonts\\%s", windir, names[i]);
+        if (file_exists_ok(buf)) return buf;
     }
 #else
-    (void)win_buf;
+    (void)buf; (void)n;
     static const char *const reg_paths[] = {
         "/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf",
         "/usr/share/fonts/truetype/liberation2/LiberationSans-Regular.ttf",
@@ -106,9 +107,9 @@ static const char *find_ui_font(int bold) {
         "/System/Library/Fonts/Supplemental/Arial Bold.ttf",
     };
     const char *const *list = bold ? bold_paths : reg_paths;
-    size_t n = bold ? (sizeof bold_paths / sizeof *bold_paths)
-                    : (sizeof reg_paths / sizeof *reg_paths);
-    for (size_t i = 0; i < n; i++) {
+    size_t count = bold ? (sizeof bold_paths / sizeof *bold_paths)
+                        : (sizeof reg_paths / sizeof *reg_paths);
+    for (size_t i = 0; i < count; i++) {
         if (file_exists_ok(list[i])) return list[i];
     }
     /* Fallback to regular if bold missing */
@@ -145,8 +146,9 @@ static int ui_init(ui_ctx_t *u, const char *title, int w, int h, int headless) {
     }
 
     if (!TTF_WasInit()) TTF_Init();
-    const char *freg  = find_ui_font(0);
-    const char *fbold = find_ui_font(1);
+    char reg_buf[512], bold_buf[512];
+    const char *freg  = find_ui_font(0, reg_buf, sizeof reg_buf);
+    const char *fbold = find_ui_font(1, bold_buf, sizeof bold_buf);
     if (fbold) u->font_title = TTF_OpenFont(fbold, 20);
     if (freg)  u->font_body  = TTF_OpenFont(freg, 14);
     if (freg)  u->font_small = TTF_OpenFont(freg, 12);
