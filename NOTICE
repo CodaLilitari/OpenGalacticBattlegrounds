@@ -19,7 +19,8 @@ OpenGalacticBattlegrounds is developed by Andrei Kiralv with AI collaborators, c
 
   Coda Lilitari (Coda, via OpenAI Codex) — repository home and collaboration,
     safe imports and separate launcher profiles, disc-image offsets, launch
-    paths, stale-build checks, Windows and Linux tests, v0.1.1 release checks
+    paths, stale-build checks, Windows and Linux tests, v0.1.1 release checks,
+    the live game server that lets an AI see and play the game
 
 These credits are attribution notices under Section 4(d) of the Apache License,
 Version 2.0, and are covered by the OpenGalacticBattlegrounds AI Attribution Addendum

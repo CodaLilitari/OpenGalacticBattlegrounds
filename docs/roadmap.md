@@ -82,6 +82,10 @@ whose CodeWarrior traceback tables name 8,359 and 8,281 functions.
       (`dplayx.c`) with UDP discovery, `PCRECOMP_DPLAY_HOST`/`PCRECOMP_DPLAY_PORT`,
       lobby chat, and synced 2-player LAN gameplay verified between two
       instances.
+- [x] **Live play for AIs.** A local MCP server (`tools/ogb_mcp.py`) starts
+      either game without a window, returns its screen and sends it mouse and
+      keyboard input ([guide](agent.md)). Tried in menus, a skirmish and a LAN
+      match.
 - [x] **Lifter and runtime robustness.** Protected-mode `fnstenv`/`fldenv`,
       general shared-epilogue unwinding, `.rdata` vtable protection in
       `disasm32.py`, coroutine stack save/restore for `>64 KB` streaming
