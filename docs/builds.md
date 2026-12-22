@@ -121,3 +121,7 @@ importer, and it never disagreed with `unshield` on a set that both accepted.
 
 On Windows 10 version 1903 and later, the launcher and the game can use
 folders with letters of any language (`host/ogb.rc`).
+
+To publish a version, write its text in `docs/releases/<version>.md` on `main`.
+Then push the version's tag, or start the Release workflow from the
+repository's Actions page. It runs all tests before it publishes anything.

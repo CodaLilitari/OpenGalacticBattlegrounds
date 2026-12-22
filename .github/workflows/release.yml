@@ -1,9 +1,18 @@
 name: Release (Clean-Room Launcher)
 
+# Publishes docs/releases/<version>.md with the packages, after all tests.
+# Push a tag v*, or start this on main from the Actions page: then the release
+# makes the tag.
 on:
   push:
     tags:
       - "v*"
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Version to publish, for example v0.1.2
+        required: true
+        type: string
 
 jobs:
   test-and-package:
@@ -12,6 +21,7 @@ jobs:
   publish:
     name: Create GitHub Release
     needs: test-and-package
+    if: github.ref_type == 'tag' || github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -24,8 +34,16 @@ jobs:
       - name: Publish clean-room launcher release
         env:
           GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ inputs.version || github.ref_name }}
         run: |
+          set -eu
+          case "$VERSION" in
+            v[0-9]*) ;;
+            *) echo "Not a version: $VERSION"; exit 1 ;;
+          esac
+          notes="docs/releases/$VERSION.md"
+          test -s "$notes" || { echo "Write $notes first"; exit 1; }
           (cd artifacts && sha256sum ogb-launcher-* > SHA256SUMS.txt)
-          gh release create "${GITHUB_REF_NAME}" artifacts/* \
-            --title "OpenGalacticBattlegrounds Launcher ${GITHUB_REF_NAME}" \
-            --notes-file "docs/releases/${GITHUB_REF_NAME}.md"
+          gh release create "$VERSION" artifacts/* --target "$GITHUB_SHA" \
+            --title "OpenGalacticBattlegrounds Launcher $VERSION" \
+            --notes-file "$notes"
