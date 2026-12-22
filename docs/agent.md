@@ -16,6 +16,8 @@ on the network. The game that it runs can. See [Play with people](#play-with-peo
    The server uses a temporary registry, configuration and capture directory.
    The game can still write profiles or saves in its working copy and inputs
    can trigger in-game actions. Keep personal saves elsewhere.
+   In a copy of the Steam version, replace `Battlegrounds.exe` and
+   `battlegrounds_x1.exe` with the unwrapped files that you built from.
 3. Use Python 3.11+ with the [MCP Python SDK](https://github.com/modelcontextprotocol/python-sdk)
    and Pillow. For an isolated environment outside the checkout, run
    `python -m venv /path/to/ogb-env`, then
@@ -45,8 +47,23 @@ On Windows use paths such as `D:/Games/Test Game`, `D:/Build/bin/win64/swgb.exe`
 and `D:/Build/bin/win64/swgb_cc.exe`. Keep the SDL DLLs beside the hosts.
 Preserve the host filenames since they select the edition. With `uv`, the
 equivalent command is `uv run --script /path/to/tools/ogb_mcp.py` followed
-by the three path options. Add `--verbose` to send host diagnostics to
-stderr while troubleshooting. Diagnostic logs can include local paths.
+by the three path options. If the game ends on its own, the error has its
+exit code and last messages. Add `--verbose` to send all host diagnostics to
+stderr instead. Both can include local paths.
+
+For Claude Desktop, pack the server as an extension. Run this with the
+environment's Python. Then open `build/ogb.mcpb` with a double-click and
+press Install.
+
+```sh
+/path/to/ogb-env/bin/python tools/pack_extension.py \
+  --game-dir "/path/to/Test Game" \
+  --base-host /path/to/bin/linux64/swgb --cc-host /path/to/bin/linux64/swgb_cc \
+  -o build/ogb.mcpb
+```
+
+The file holds the server and these paths, and nothing from the game. It
+works only on that computer. Pack it again when the server or a path changes.
 
 For [Codex](https://developers.openai.com/codex/mcp/), the equivalent
 project-local configuration goes in `.codex/config.toml` in a trusted
@@ -71,7 +88,7 @@ tool_timeout_sec = 150
 | --- | --- |
 | `ogb_state` | Shows available editions when stopped. During play, returns the edition, presented frame count, display mode, cursor position and visibility, and emulated focus handle. |
 | `ogb_start` | Starts `{"edition":"base"}` or `{"edition":"cc"}`. The first reply may precede the first displayed frame. |
-| `ogb_observe` | Returns a fresh PNG and the corresponding state with image dimensions. |
+| `ogb_observe` | Returns a fresh PNG with the exact pixels and the corresponding state with image dimensions. |
 | `ogb_act` | Runs 1–32 actions in order. Set `"capture":true` for an observation at the end. |
 | `ogb_stop` | Ends the server's own game without saving. Reports the exit code and whether termination was forced. |
 
@@ -126,8 +143,10 @@ client also ends its game.
 
 The client can host or join a LAN match through the game's own Multiplayer
 menu. One side creates the game. The other finds it under "Local (LAN) TCP/IP
-Connection". So far this has been tried on one Linux computer, against a
-second copy of the game, with chat both ways.
+Connection". On one computer it finds the other without an address. So far
+that is how it has been tried, with chat both ways: on Linux, and with the
+Windows builds of both editions under Wine. If the client leaves, the other
+side can play on or save the match.
 
 A game that hosts listens on port 47700 (TCP and UDP) on all of the
 computer's addresses until it ends. Let a client host only on a network that

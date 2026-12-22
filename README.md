@@ -394,6 +394,7 @@ the end.
 | `host/ogb_cab.c` | Reads InstallShield sets. The layout was learned from [unshield](https://github.com/twogood/unshield) (MIT); the code is ours. |
 | `host/swgb_host.c` | Playable SDL2 windowed/fullscreen host with built-in first-run GUI asset/ISO picker and deterministic scripted-input mode. |
 | `tools/ogb_mcp.py` | Local MCP server for live observation and input through `host/ogb_agent.h`. |
+| `tools/pack_extension.py` | Packs that server as an extension for Claude Desktop. |
 | `tools/build_names.py` | Runs the whole name-recovery pipeline and checks the inputs first. |
 | `tools/pc_pair.py` | Pairs two PC builds' functions (address-masked instruction hashes, link order, call graph, gaps) and compares and carries their names. |
 | `tools/merge_pc_names.py` | Writes one name table per exe, with confidence and evidence. |

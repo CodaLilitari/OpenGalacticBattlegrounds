@@ -84,8 +84,9 @@ whose CodeWarrior traceback tables name 8,359 and 8,281 functions.
       instances.
 - [x] **Live play for AIs.** A local MCP server (`tools/ogb_mcp.py`) starts
       either game without a window, returns its screen and sends it mouse and
-      keyboard input ([guide](agent.md)). Tried in menus, a skirmish and a LAN
-      match.
+      keyboard input ([guide](agent.md)). Tried in menus, a skirmish and LAN
+      matches in both editions. `tools/pack_extension.py` packs it for Claude
+      Desktop.
 - [x] **Lifter and runtime robustness.** Protected-mode `fnstenv`/`fldenv`,
       general shared-epilogue unwinding, `.rdata` vtable protection in
       `disasm32.py`, coroutine stack save/restore for `>64 KB` streaming
@@ -109,6 +110,8 @@ whose CodeWarrior traceback tables name 8,359 and 8,281 functions.
   can't be typed. Names that already have them work.
 - `F11` switches our window to full screen, so it can't show the game's clock
   as in the original.
+- On Windows the launcher also opens a text window with its log. Closing that
+  window closes the launcher and the game.
 
 ## Later
 

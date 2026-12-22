@@ -3,9 +3,12 @@ import asyncio
 import base64
 from datetime import timedelta
 import io
+import json
 from pathlib import Path
 import shutil
+import subprocess
 import sys
+import zipfile
 
 import pytest
 
@@ -180,3 +183,41 @@ def test_pictures_are_exact_and_use_a_palette_when_it_fits(colors, mode):
     with Image.open(io.BytesIO(data)) as picture:
         assert (picture.format, picture.mode) == ("PNG", mode)
         assert ImageChops.difference(picture.convert("RGB"), frame).getbbox() is None
+
+
+def test_extension_for_claude_desktop_runs(agent_host, game_data, tmp_path):
+    out = tmp_path / "ogb.mcpb"
+    packer = Path(ogb_mcp.__file__).with_name("pack_extension.py")
+    subprocess.run([sys.executable, "-I", "-B", packer, "--game-dir", game_data,
+                    "--base-host", agent_host, "-o", out], check=True, stdout=subprocess.DEVNULL)
+    # The app unpacks the file and fills in the folder. Spaces and accents are normal there.
+    installed = tmp_path / "Claude Extensions" / "é ogb"
+    with zipfile.ZipFile(out) as package:
+        assert set(package.namelist()) == {"manifest.json", "server/ogb_mcp.py", "LICENSE",
+                                           "LICENSE-ADDENDUM.md", "NOTICE"}
+        package.extractall(installed)
+    about = json.loads((installed / "manifest.json").read_text(encoding="utf-8"))
+    start = about["server"]["mcp_config"]
+    params = StdioServerParameters(command=start["command"], args=[
+        arg.replace("${__dirname}", str(installed)) for arg in start["args"]])
+
+    async def exercise():
+        async with stdio_client(params) as streams:
+            async with ClientSession(*streams, read_timeout_seconds=timedelta(seconds=30)) as session:
+                hello = await session.initialize()
+                assert hello.serverInfo.version == about["version"] == ogb_mcp.VERSION
+                names = [tool.name for tool in (await session.list_tools()).tools]
+                assert names == [tool["name"] for tool in about["tools"]]
+                assert not (await session.call_tool("ogb_start", {"edition": "base"})).isError
+                assert not (await session.call_tool("ogb_stop", {})).isError
+
+    asyncio.run(asyncio.wait_for(exercise(), 90))
+
+
+def test_extension_keeps_paths_of_another_system(tmp_path, monkeypatch):
+    import pack_extension
+    monkeypatch.chdir(tmp_path)
+    start = pack_extension.manifest(r"D:\ogb\python\python.exe", "D:/ogb/My Game", cc_host="swgb_cc")
+    start = start["server"]["mcp_config"]
+    assert start["command"] == r"D:\ogb\python\python.exe"
+    assert start["args"][3:] == ["--game-dir", "D:/ogb/My Game", "--cc-host", str(tmp_path / "swgb_cc")]
