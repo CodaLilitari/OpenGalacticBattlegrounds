@@ -82,6 +82,13 @@ Notes:
   frames exceed Windows' 2 MB default stack during `GENIE.DAT` loading;
   `tools/build_game.py` sets an 8 MB stack automatically on `win64`.
 
+## Game speed
+
+At Normal speed the original's clock runs 1.5 times as fast as real time. Ours
+does too: 90 seconds on the game's clock (F11) in 60 real seconds, in both
+games. That was measured on Linux, headless and in a window at 60 frames a
+second, with the plain view and with a building selected and the scores shown.
+
 ## Clean-room launcher & retail media import (`ogb-launcher`)
 
 `tools/build_launcher.py` compiles and packages the standalone clean-room GUI
@@ -97,6 +104,19 @@ zero game data or `pcrecomp` dependency. Both `ogb-launcher` and the built-in
   reader supporting 2048-byte `.iso` and raw 2352-byte Mode-1 / Mode-2 XA
   `.bin`+`.cue`, preserving Red Book CD-Audio `.cue` sheets in config for
   `HLE_CDAUDIO_PATH`.
-- **InstallShield v5 / v6 / v7 CAB archives (`data1.hdr` + `data1.cab`)**:
-  clean-room pure-C RFC 1951/1950 inflater and CAB extractor (with optional
-  `unshield` fallback), zero external `zlib` dependency across Linux and MinGW-w64.
+- **InstallShield sets (`data1.hdr`, `data1.cab`, `data2.cab`, …)** of versions
+  5 to 16, in plain C without zlib: stored and compressed files, the oldest
+  sets' compression without lengths, scrambled files, files split over
+  cabinets, links to repeated files, and sets whose header is in `data1.cab`.
+  A set can go on on the next disc. Everything is looked up before the first
+  file is written, so a missing or short cabinet is named and leaves nothing
+  behind. From version 6 on every file is checked against its MD5 sum. Version
+  5 has no sum to rely on, so damage to such a disc can go unnoticed.
+
+We have no retail disc of the game, so nobody has tried one. The tests make
+their own discs and a set of every layout above, and compare our results with
+`unshield`'s. Of 7,000 sets that we damaged at random, none crashed the
+importer, and it never disagreed with `unshield` on a set that both accepted.
+
+On Windows 10 version 1903 and later, the launcher and the game can use
+folders with letters of any language (`host/ogb.rc`).

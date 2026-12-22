@@ -62,7 +62,7 @@ whose CodeWarrior traceback tables name 8,359 and 8,281 functions.
 - [x] **In-game rendering and simulation.**
       - [x] Random-map skirmish rendering (`THIS_COD` blitters, terrain, units,
             buildings, fog-of-war, HUD, and clickable minimap), mouse/keyboard
-            unit commands, authentic game speed, mid-match `.gax` Save/Load
+            unit commands, the original's game speed, mid-match `.gax` Save/Load
             round-trip, Campaign briefings and missions, and Scenario Editor
             (paint, place, save `.scx`, playtest).
       - [x] Full single-player skirmish against the AI played through
@@ -90,7 +90,7 @@ whose CodeWarrior traceback tables name 8,359 and 8,281 functions.
 - [x] **Build, packaging, CI and docs.** One-command `tools/build_game.py`
       producing `swgb` and `swgb_cc` for `linux64`, `linux32` and `win64`, all
       six built and run (a `macos` target exists but has not been built or
-      run), published clean-room `ogb-launcher` binary release (`v0.1.1`:
+      run), published clean-room `ogb-launcher` binary release (`v0.1.2`:
       `ogb-launcher-windows-x86_64.zip`, `ogb-launcher-linux-x86_64.tar.gz`,
       `SHA256SUMS.txt`) + built-in first-run retail folder / ISO / BIN+CUE /
       InstallShield CAB asset picker in `swgb_host`, 24/24 `win32hle` selftests

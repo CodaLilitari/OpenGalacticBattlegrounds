@@ -36,3 +36,8 @@ game running from a purchased copy, and the game artwork in them belongs to
 its owners. The code and documentation use the game's own function and class
 names where they need to identify code. All trademarks belong to their
 respective owners.
+
+The Windows download of ogb-launcher carries SDL's own builds of SDL2 (as
+sdl2-compat), SDL3 and SDL2_ttf, and parts of the MinGW-w64 runtime. Their
+licences are in licenses/. Portions of this software are copyright © 2023 The
+FreeType Project (www.freetype.org). All rights reserved.

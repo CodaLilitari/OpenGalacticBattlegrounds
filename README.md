@@ -46,8 +46,9 @@ in one command from your own copies and running natively on **Linux (64-bit and
     hover/clicks/double-clicks, keyboard typing in Win32 Edit controls, virtual
     CD-ROM (`SWGB_PLAY`), and all menu screens verified.
   - **In-game, Save/Load, Campaigns & Scenario Editor:** isometric terrain,
-    units, buildings, fog-of-war, working minimap with click-to-jump,
-    authentic simulation speed, full single-player skirmishes played through
+    units, buildings, fog-of-war, working minimap with click-to-jump, the
+    original's game speed ([measured](docs/builds.md#game-speed)), full
+    single-player skirmishes played through
     end-of-game Victory/Defeat and the post-game Achievements summary screen
     (returning cleanly to the Main Menu), mid-match `.gax` Save/Load
     round-trips, Campaign briefings and live missions, and Scenario Editor
@@ -65,10 +66,9 @@ in one command from your own copies and running natively on **Linux (64-bit and
   - **GUI Setup, Retail Folder / ISO Importer & Clean-Room Launcher:**
     standalone `ogb-launcher` (`ogb-launcher.exe` on Windows) plus a built-in
     first-run GUI picker in `swgb` / `swgb.exe` lets you select a Steam/GOG/
-    retail install folder or import a retail `.iso` / `.bin`+`.cue` (ISO9660 +
-    Joliet, Mode-1/Mode-2 BIN/CUE with Red Book CD-Audio, and pure-C
-    InstallShield v5/v6/v7 CAB extraction), verify executable DRM/timestamps,
-    build locally, and launch.
+    retail install folder or import disc images (`.iso` / `.bin`+`.cue`, with
+    their InstallShield sets, also across discs), verify executable
+    DRM/timestamps, build locally, and launch.
   - **Testing & CI:** 24/24 `win32hle` selftests pass on Linux 32-bit, Linux
     64-bit, and Windows 64-bit. GitHub Actions runs synthetic Linux and Windows
     checks for the launcher, imports, GUI, and compiler cache. Linux CI also
@@ -152,10 +152,12 @@ branch), and your own unwrapped PC v1.1 executable(s).
 
 Pre-built clean-room binary archives are published on
 [GitHub Releases](https://github.com/CodaLilitari/OpenGalacticBattlegrounds/releases)
-(`ogb-launcher-windows-x86_64.zip` with bundled UCRT64 + SDL2/SDL3/SDL2_ttf DLLs,
-`ogb-launcher-linux-x86_64.tar.gz`, and `SHA256SUMS.txt`). Public releases ship
-**only** the clean-room `ogb-launcher` (`ogb-launcher.exe` on Windows) and the
-source tools — never pre-lifted game binaries or game data.
+(`ogb-launcher-windows-x86_64.zip`, `ogb-launcher-linux-x86_64.tar.gz`, and
+`SHA256SUMS.txt`). Public releases ship **only** the clean-room `ogb-launcher`
+(`ogb-launcher.exe` on Windows) and the source tools — never pre-lifted game
+binaries or game data. The Windows one brings SDL's own builds of SDL and
+SDL_ttf, with [their licences](licenses/README.md). The Linux one uses your
+system's SDL2 and SDL2_ttf and needs Ubuntu 22.04, Debian 12 or newer.
 
 You can also build or package `ogb-launcher` yourself with zero game files or
 `pcrecomp` checkout needed:
@@ -170,7 +172,7 @@ python -I tools/build_launcher.py --package build/ogb-launcher-linux-x86_64.tar.
 
 Launch `build/bin/<target>/ogb-launcher` (or `ogb-launcher.exe`) to:
 - **Select your retail / Steam / GOG install folder** (auto-detects `Game/`, validates `Data/GENIE.DAT`, `Data/genie_x1.dat`, `language*.dll`, `Sound/`, `MUSIC/`, and checks PE timestamps / SteamStub `.bind` DRM).
-- **Import from a retail `.iso` or `.bin`+`.cue` disc image**: reads ISO9660/Joliet (2048-byte ISO and 2352-byte Mode-1 / Mode-2 XA BIN/CUE), extracts embedded InstallShield v5/v6/v7 `data1.hdr`/`data1.cab` archives cleanly in pure C, stages assets into your user data folder, and remembers Red Book CD-Audio `.cue` sheets for `HLE_CDAUDIO_PATH`.
+- **Import from `.iso` or `.bin`+`.cue` disc images**: reads ISO9660/Joliet (2048-byte ISO and 2352-byte Mode-1 / Mode-2 XA BIN/CUE), unpacks the InstallShield sets (`data1.hdr`, `data1.cab`, `data2.cab`, …) on them, asks for the next disc if a set goes on there, stages assets into your user data folder, and remembers Red Book CD-Audio `.cue` sheets for `HLE_CDAUDIO_PATH`. We have only tried this on discs and sets that we made ourselves, not on a retail disc of the game: see [what it reads](docs/builds.md#clean-room-launcher--retail-media-import-ogb-launcher).
 - **Build & Play**: invokes `tools/build_game.py` locally against your unwrapped v1.1 exes and launches Base Game or Clone Campaigns with saved display and LAN multiplayer settings.
 
 #### Import destinations and existing files
@@ -185,9 +187,10 @@ keeps the existing base installation selected.
 ogb-launcher --inspect "/path/to/Game"
 ogb-launcher --import-folder "/path/to/retail" --dest "/path/to/new-copy"
 ogb-launcher --import-iso "/path/to/disc.cue"
+ogb-launcher --import-iso "/path/to/disc1.iso" --import-iso "/path/to/disc2.iso"
 ```
 
-An explicit `--dest` must be new or empty. To combine multiple discs in a
+An explicit `--dest` must be new or empty. To add another disc later to a
 **backed-up working copy**, specify both `--dest` and `--merge` on subsequent
 imports. This allows replacement of matching files, including saved games.
 Folder imports reject overlapping source and destination roots even with
@@ -384,6 +387,7 @@ the end.
 | `tools/gen_glue.py` | Generates `recomp_funcs.h` and `recomp_dispatch.c`, drops conflicting fragment names, and applies recovered identifiers. |
 | `tools/build_launcher.py` | Builds and packages the clean-room standalone GUI launcher & retail folder/ISO importer (`ogb-launcher`). |
 | `host/ogb_launcher.c` | Standalone clean-room GUI Launcher, Retail Folder / ISO / BIN+CUE / InstallShield CAB Importer, and local builder. |
+| `host/ogb_cab.c` | Reads InstallShield sets. The layout was learned from [unshield](https://github.com/twogood/unshield) (MIT); the code is ours. |
 | `host/swgb_host.c` | Playable SDL2 windowed/fullscreen host with built-in first-run GUI asset/ISO picker and deterministic scripted-input mode. |
 | `tools/build_names.py` | Runs the whole name-recovery pipeline and checks the inputs first. |
 | `tools/pc_pair.py` | Pairs two PC builds' functions (address-masked instruction hashes, link order, call graph, gaps) and compares and carries their names. |
@@ -404,8 +408,9 @@ dummy driver and simulated events. No installed game or desktop is required.
 For cross-built testing, `OGB_TEST_BIN_DIR` can point at the native test
 binaries `ogb-launcher`, `test_host_assets` and `driver` (with `.exe` on
 Windows). Build the driver from `tests/test_gui_driver.c` and the launcher's
-shared GUI, config, asset and inflate sources. It supplies its own test picker
-and includes the launcher entry point.
+sources other than `ogb_launcher.c` and `ogb_dialog.c`. It supplies its own
+test picker and includes the launcher entry point. Where `unshield` is
+installed, the InstallShield tests compare our results with its.
 
 ## What we know so far
 
