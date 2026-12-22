@@ -9,6 +9,7 @@ import sys
 
 import pytest
 
+import test_launcher_and_assets as assets
 from test_agent_host import agent_host, game_data  # noqa: F401 (shared fixtures)
 
 if sys.version_info < (3, 11):
@@ -17,7 +18,7 @@ pytest.importorskip("mcp")
 pytest.importorskip("PIL")
 from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
-from PIL import Image
+from PIL import Image, ImageChops
 
 import ogb_mcp
 
@@ -71,7 +72,7 @@ def test_client_plays_both_editions(agent_host, game_data, tmp_path):
                         assert image.mimeType == "image/png"
                         with Image.open(io.BytesIO(base64.b64decode(image.data))) as frame:
                             assert frame.size == (8, 4)
-                            assert frame.getpixel((0, 0)) == (17, 34, 51)
+                            assert frame.convert("RGB").getpixel((0, 0)) == (17, 34, 51)
                     status = (await call("stop")).structuredContent
                     assert status == {"running": False, "forced": False, "exit_code": 0}
                     assert not (await call("state")).structuredContent["running"]
@@ -85,8 +86,14 @@ def test_wrong_host_and_missing_data_close_game(agent_host, tmp_path, game_data)
         with pytest.raises(RuntimeError, match="wrong edition"):
             await game.start("cc")
         assert game.child is game.workspace is None
+        # The error has to say what is wrong, since a client can't see the game's log.
         game = ogb_mcp.Game({"base": agent_host}, tmp_path / "missing")
-        with pytest.raises(RuntimeError, match="exited|before replying"):
+        with pytest.raises(RuntimeError, match=r"exit code 2.*\n.*Game data: not found.*Not found"):
+            await game.start("base")
+        assert game.child is game.workspace is None
+        (game_data / "Battlegrounds.exe").write_bytes(assets._make_synthetic_pe(section_name=b".bind"))
+        game = ogb_mcp.Game({"base": agent_host}, game_data)
+        with pytest.raises(RuntimeError, match="Game data: found.*Battlegrounds.exe: SteamStub"):
             await game.start("base")
         assert game.child is game.workspace is None
 
@@ -162,3 +169,14 @@ def test_missing_new_capture_never_reuses_previous_image(tmp_path, monkeypatch):
     with pytest.raises(RuntimeError, match="no new frame"):
         asyncio.run(game.observe())
     assert not stale.exists()
+
+
+@pytest.mark.parametrize("colors, mode", [(1, "P"), (247, "P"), (256, "P"), (257, "RGB"), (4000, "RGB")])
+def test_pictures_are_exact_and_use_a_palette_when_it_fits(colors, mode):
+    # Neighbors differ by one step in one channel, which a lossy palette would merge.
+    frame = Image.new("RGB", (80, 60))
+    frame.putdata([(i % colors % 16, i % colors // 16, 200) for i in range(80 * 60)])
+    data = ogb_mcp.png(frame)
+    with Image.open(io.BytesIO(data)) as picture:
+        assert (picture.format, picture.mode) == ("PNG", mode)
+        assert ImageChops.difference(picture.convert("RGB"), frame).getbbox() is None

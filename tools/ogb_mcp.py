@@ -19,7 +19,10 @@ import anyio
 from mcp import types
 from mcp.server.lowlevel import Server
 from mcp.server.stdio import stdio_server
-from PIL import Image
+from PIL import Image, ImageChops
+
+# The version of this server. Raise it when its tools or replies change.
+VERSION = "1.0.0"
 
 
 def fields(**properties):
@@ -72,11 +75,21 @@ def encode(item):
     return op + " " + value
 
 
+def png(frame):
+    """The frame as a PNG, pixel for pixel. The game draws with 256 colors, and a palette
+    makes the file less than half as large. Some clients limit the size of a reply."""
+    if frame.getcolors(256):
+        indexed = frame.quantize(256, method=Image.Quantize.MAXCOVERAGE, dither=Image.Dither.NONE)
+        if ImageChops.difference(indexed.convert("RGB"), frame).getbbox() is None:
+            frame = indexed
+    buf = io.BytesIO()
+    frame.save(buf, format="PNG")
+    return buf.getvalue()
+
+
 class Game:
     # Many clients give up on a call after 60 seconds. One action takes 20 at most.
     ACT_SECONDS = 40
-    EXIT_MESSAGE = ("Game exited before replying. Check the host build and game directory. "
-                    "Use --verbose for host diagnostics.")
 
     def __init__(self, hosts, game_dir, verbose=False):
         self.hosts = hosts
@@ -122,24 +135,34 @@ class Game:
         for key in ("SWGB_SCRIPT", "HLE_CDAUDIO_PATH"):
             env.pop(key, None)
         try:
-            self.child = await asyncio.create_subprocess_exec(
-                str(host), "--agent", "--game-dir", str(self.game_dir),
-                "--frames-dir", str(root), "--reg", str(root / "game.reg"),
-                cwd=root, env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                stderr=None if self.verbose else subprocess.DEVNULL, limit=8192,
-                creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0)
+            with open(root / "host.log", "wb") as log:
+                self.child = await asyncio.create_subprocess_exec(
+                    str(host), "--agent", "--game-dir", str(self.game_dir),
+                    "--frames-dir", str(root), "--reg", str(root / "game.reg"),
+                    cwd=root, env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                    stderr=None if self.verbose else log, limit=8192,
+                    creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0)
             return await self.request("state", timeout=90)
         except BaseException:
             with anyio.CancelScope(shield=True):
                 await self.close()
             raise
 
+    def last_messages(self):
+        """What the game logged last, to explain why it ended. With --verbose it's in the server's log."""
+        try:
+            log = (Path(self.workspace.name) / "host.log").read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            return ""
+        lines = [line for line in log.splitlines() if line.startswith("[")]
+        return " Its last messages:\n" + "\n".join(lines[-5:]) if lines else ""
+
     async def request(self, command, timeout=120):
         if not self.child:
             raise ValueError("No live game. Use ogb_start first.")
         try:
             if self.child.returncode is not None:
-                raise RuntimeError(self.EXIT_MESSAGE)
+                raise EOFError
             async with asyncio.timeout(timeout):
                 self.child.stdin.write(command.encode("ascii") + b"\n")
                 self.owed += 1
@@ -147,7 +170,7 @@ class Game:
                 while self.owed:        # replies to requests that were given up come first
                     line = await self.child.stdout.readline()
                     if not line:
-                        raise RuntimeError(self.EXIT_MESSAGE)
+                        raise EOFError
                     self.owed -= 1
             result = json.loads(line)
             if not isinstance(result, dict) or type(result.get("ok")) is not bool:
@@ -160,12 +183,15 @@ class Game:
             raise
         except BaseException as exc:
             # A late reply must never be mistaken for the next action's result.
+            said = self.last_messages()
             with anyio.CancelScope(shield=True):
-                await self.close()
+                code = (await self.close())["exit_code"]
             if isinstance(exc, TimeoutError):
-                raise RuntimeError("Host reply timed out. Session closed.") from exc
-            if isinstance(exc, ConnectionError):
-                raise RuntimeError(self.EXIT_MESSAGE) from exc
+                raise RuntimeError("Host reply timed out. Session closed." + said) from exc
+            if isinstance(exc, (EOFError, ConnectionError)):
+                # Windows reports a crash as a large number that is only known in hexadecimal.
+                code = hex(code) if code and code > 255 else code
+                raise RuntimeError(f"The game ended before it replied (exit code {code}).{said}") from exc
             raise
         if not result.pop("ok"):
             raise ValueError(result.get("error", "Host rejected the command"))
@@ -198,12 +224,11 @@ class Game:
             if frame.width * frame.height > 16_777_216:
                 raise ValueError("Capture exceeds 16 megapixels")
             state["image_width"], state["image_height"] = frame.size
-            buf = io.BytesIO()
-            frame.save(buf, format="PNG")
+            picture = png(frame)
         return types.CallToolResult(structuredContent=state, content=[
             types.TextContent(type="text", text=json.dumps(state)),
             types.ImageContent(type="image", mimeType="image/png",
-                               data=base64.b64encode(buf.getvalue()).decode("ascii")),
+                               data=base64.b64encode(picture).decode("ascii")),
         ])
 
 
@@ -216,7 +241,7 @@ def make_server(game):
             with anyio.CancelScope(shield=True):
                 await game.close()
 
-    server = Server("opengalacticbattlegrounds", lifespan=lifespan,
+    server = Server("opengalacticbattlegrounds", version=VERSION, lifespan=lifespan,
                     instructions="One live headless game. Start, observe the framebuffer, "
                                  "act in game pixels and observe again. Stop when finished.")
     lock = asyncio.Lock()

@@ -568,6 +568,17 @@ static int resolve_game_from_config(const ogb_config_t *cfg, int is_cc, int agen
     return 0;
 }
 
+/* A headless game has no setup window to show what its folder lacks. */
+static void explain_folder(const char *dir, int is_cc) {
+    ogb_asset_report_t rep;
+    ogb_inspect_dir(dir, NULL, &rep);
+    const ogb_exe_info_t *ei = is_cc ? &rep.cc_exe : &rep.base_exe;
+    fprintf(stderr, "[host] cannot run the game in \"%s\". Game data: %s. %s: %s\n", dir,
+            rep.has_base_data && (!is_cc || rep.has_cc_data) ? "found" : "not found",
+            is_cc ? "battlegrounds_x1.exe" : "Battlegrounds.exe",
+            ei->note[0] ? ei->note : ogb_exe_status_str(ei->status));
+}
+
 int main(int argc, char **argv) {
     int fullscreen = 0, headless = 0, confine = 1, force_setup = 0;
     int agent = 0;
@@ -657,8 +668,11 @@ int main(int argc, char **argv) {
                                                               resolved_exe, sizeof resolved_exe));
         if (!ready) {
             if (headless) {
-                fprintf(stderr, "[host] no game executable given in headless mode\n");
-                usage(argv[0]);
+                if (!agent) {
+                    fprintf(stderr, "[host] no game executable given in headless mode\n");
+                    usage(argv[0]);
+                }
+                if (cfg.game_dir[0]) explain_folder(cfg.game_dir, guessed_cc);
                 return 2;
             }
             int go = ogb_gui_run_setup(&cfg, guessed_cc, NULL);
