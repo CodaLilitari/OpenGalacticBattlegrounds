@@ -300,6 +300,10 @@ Useful `swgb` / `swgb_cc` host options (`host/swgb_host.c`):
   `SWGB_PLAY` for both base and Clone Campaigns).
 - `--headless --script <file> --frames-dir <dir>`: deterministic headless
   scripted input and PPM frame capture for testing.
+- `--agent` enables live headless control over a local pipe. The optional
+  [MCP server](docs/agent.md) starts either edition, reads game state,
+  returns PNG frames and sends mouse and keyboard actions to that game.
+  Rebuild your game host before using it.
 
 ### Controls and window hotkeys (`win32hle`)
 
@@ -389,6 +393,7 @@ the end.
 | `host/ogb_launcher.c` | Standalone clean-room GUI Launcher, Retail Folder / ISO / BIN+CUE / InstallShield CAB Importer, and local builder. |
 | `host/ogb_cab.c` | Reads InstallShield sets. The layout was learned from [unshield](https://github.com/twogood/unshield) (MIT); the code is ours. |
 | `host/swgb_host.c` | Playable SDL2 windowed/fullscreen host with built-in first-run GUI asset/ISO picker and deterministic scripted-input mode. |
+| `tools/ogb_mcp.py` | Local MCP server for live observation and input through `host/ogb_agent.h`. |
 | `tools/build_names.py` | Runs the whole name-recovery pipeline and checks the inputs first. |
 | `tools/pc_pair.py` | Pairs two PC builds' functions (address-masked instruction hashes, link order, call graph, gaps) and compares and carries their names. |
 | `tools/merge_pc_names.py` | Writes one name table per exe, with confidence and evidence. |

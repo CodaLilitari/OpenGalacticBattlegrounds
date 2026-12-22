@@ -43,7 +43,7 @@ jobs:
           python-version: "3.12"
 
       - name: Install Python dependencies
-        run: python -m pip install --upgrade pip -r ogb/requirements.txt
+        run: python -m pip install --upgrade pip -r ogb/requirements.txt "mcp>=1.26,<2" "pillow>=10"
 
       - name: Run synthetic Python, C, ISO/CAB, and launcher tests
         working-directory: ogb
@@ -120,7 +120,7 @@ jobs:
         run: |
           set -eu
           env -u TMPDIR python -I -m pytest -v \
-            tests/test_launcher_and_assets.py::test_c_host_assets_selftest tests/test_gui.py \
+            tests/test_launcher_and_assets.py::test_c_host_assets_selftest tests/test_gui.py tests/test_agent_host.py \
             tests/test_build_game.py::test_compile_cache_tracks_flags_and_compiler \
             tests/test_build_game.py::test_compile_cache_retries_after_failed_overwrite
 

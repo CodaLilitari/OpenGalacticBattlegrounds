@@ -61,6 +61,7 @@ RELEASE_ROOT_FILES = (
     'LICENSE-ADDENDUM.md',
     'NOTICE',
     'requirements.txt',
+    'docs/agent.md',
 )
 
 

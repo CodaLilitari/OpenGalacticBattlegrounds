@@ -1,0 +1,124 @@
+"""End-to-end MCP checks with the synthetic 8x4 host and the official client."""
+import asyncio
+import base64
+from datetime import timedelta
+import io
+from pathlib import Path
+import shutil
+import sys
+
+import pytest
+
+from test_agent_host import agent_host, game_data  # noqa: F401 (shared fixtures)
+
+if sys.version_info < (3, 11):
+    pytest.skip("The optional MCP server needs Python 3.11+", allow_module_level=True)
+pytest.importorskip("mcp")
+pytest.importorskip("PIL")
+from mcp import ClientSession, StdioServerParameters
+from mcp.client.stdio import stdio_client
+from PIL import Image
+
+import ogb_mcp
+
+
+def test_client_plays_both_editions(agent_host, game_data, tmp_path):
+    cc = tmp_path / ("swgb_cc" + agent_host.suffix)
+    shutil.copy2(agent_host, cc)
+    params = StdioServerParameters(
+        command=sys.executable,
+        args=["-I", "-B", str(Path(ogb_mcp.__file__).resolve()), "--game-dir", str(game_data),
+              "--base-host", str(agent_host), "--cc-host", str(cc)])
+
+    async def exercise():
+        async with stdio_client(params) as streams:
+            async with ClientSession(*streams, read_timeout_seconds=timedelta(seconds=30)) as session:
+                await session.initialize()
+                names = {tool.name for tool in (await session.list_tools()).tools}
+                assert names == {"ogb_start", "ogb_state", "ogb_observe", "ogb_act", "ogb_stop"}
+
+                async def call(name, fail=False, **args):
+                    result = await session.call_tool("ogb_" + name, args)
+                    assert result.isError == fail, result.content[:1]
+                    return result
+
+                assert (await call("state")).structuredContent["available"] == ["base", "cc"]
+                await call("observe", fail=True)
+                await call("start", edition="base", host="other", fail=True)
+                for edition in ("base", "cc"):
+                    first = (await call("start", edition=edition)).structuredContent
+                    assert first["edition"] == edition
+                    await call("start", edition=edition, fail=True)
+                    await call("act", actions=[{"op": "lclick", "x": 5, "y": 2},
+                                               {"op": "type", "text": "a\nquit"}], fail=True)
+                    assert (await call("state")).structuredContent["cursor_x"] == 0
+                    await call("act", actions=[{"op": "snap", "path": "other"}], fail=True)
+                    await call("act", actions=[{"op": "key", "key": "0x41"}], fail=True)
+                    await call("act", actions=[{"op": "move", "x": 8, "y": 0}], fail=True)
+                    batch = await call("act", actions=[
+                        {"op": "type", "text": "Test 42"},
+                        {"op": "key", "key": "ENTER"},
+                        {"op": "wait_ms", "ms": 5},
+                        {"op": "drag", "x": 0, "y": 0, "x2": 4, "y2": 2, "steps": 3},
+                        {"op": "rclick", "x": 6, "y": 3},
+                        {"op": "wait_frames", "frames": 2},
+                    ], capture=True)
+                    state = batch.structuredContent
+                    assert (state["cursor_x"], state["cursor_y"]) == (6, 3)
+                    assert state["frame"] >= first["frame"] + 2
+                    for reply in (batch, await call("observe")):
+                        image = next(c for c in reply.content if c.type == "image")
+                        assert image.mimeType == "image/png"
+                        with Image.open(io.BytesIO(base64.b64decode(image.data))) as frame:
+                            assert frame.size == (8, 4)
+                            assert frame.getpixel((0, 0)) == (17, 34, 51)
+                    status = (await call("stop")).structuredContent
+                    assert status == {"running": False, "forced": False, "exit_code": 0}
+                    assert not (await call("state")).structuredContent["running"]
+
+    asyncio.run(asyncio.wait_for(exercise(), 90))
+
+
+def test_wrong_host_and_missing_data_close_game(agent_host, tmp_path, game_data):
+    async def exercise():
+        game = ogb_mcp.Game({"cc": agent_host}, game_data)
+        with pytest.raises(RuntimeError, match="wrong edition"):
+            await game.start("cc")
+        assert game.child is game.workspace is None
+        game = ogb_mcp.Game({"base": agent_host}, tmp_path / "missing")
+        with pytest.raises(RuntimeError, match="exited|before replying"):
+            await game.start("base")
+        assert game.child is game.workspace is None
+
+    asyncio.run(asyncio.wait_for(exercise(), 20))
+
+
+def test_timeout_discards_session(agent_host, game_data):
+    async def exercise():
+        game = ogb_mcp.Game({"base": agent_host}, game_data)
+        await game.start("base")
+        child = game.child
+        directory = Path(game.workspace.name)
+        try:
+            with pytest.raises(RuntimeError, match="timed out"):
+                await game.request("state", timeout=0)
+            assert game.child is game.workspace is None
+            assert child.returncode is not None
+            assert not directory.exists()
+        finally:
+            await game.close()
+
+    asyncio.run(asyncio.wait_for(exercise(), 20))
+
+
+def test_missing_new_capture_never_reuses_previous_image(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+    game = ogb_mcp.Game({}, tmp_path)
+    game.workspace = SimpleNamespace(name=str(tmp_path))
+    stale = tmp_path / "agent.ppm"
+    stale.write_bytes(b"P6\n1 1\n255\nabc")
+    monkeypatch.setattr(game, "request", AsyncMock(return_value={"frame": 9}))
+    with pytest.raises(RuntimeError, match="no new frame"):
+        asyncio.run(game.observe())
+    assert not stale.exists()
