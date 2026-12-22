@@ -84,10 +84,11 @@ Notes:
 
 ## Game speed
 
-At Normal speed the original's clock runs 1.5 times as fast as real time. Ours
-does too: 90 seconds on the game's clock (F11) in 60 real seconds, in both
-games. That was measured on Linux, headless and in a window at 60 frames a
-second, with the plain view and with a building selected and the scores shown.
+At Normal speed the original's clock runs 1.5 times as fast as real time: 90
+seconds on the game's clock (F11) took 60.2 real seconds with the original base
+game under Wine. Ours takes 60, in both games. That was measured on Linux,
+headless and in a window at 60 frames a second, with the plain view and with a
+building selected and the scores shown.
 
 ## Clean-room launcher & retail media import (`ogb-launcher`)
 

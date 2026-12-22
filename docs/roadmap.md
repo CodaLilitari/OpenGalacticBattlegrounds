@@ -61,10 +61,11 @@ whose CodeWarrior traceback tables name 8,359 and 8,281 functions.
       text verified across every menu screen on Linux and Windows.
 - [x] **In-game rendering and simulation.**
       - [x] Random-map skirmish rendering (`THIS_COD` blitters, terrain, units,
-            buildings, fog-of-war, HUD, and clickable minimap), mouse/keyboard
-            unit commands, the original's game speed, mid-match `.gax` Save/Load
-            round-trip, Campaign briefings and missions, and Scenario Editor
-            (paint, place, save `.scx`, playtest).
+            buildings, fog-of-war, HUD, and clickable minimap), the game's own
+            mouse pointer, mouse/keyboard unit commands, chat, the original's
+            game speed, mid-match `.gax` Save/Load round-trip, Campaign
+            briefings and missions, and Scenario Editor (paint, place, save
+            `.scx`, playtest).
       - [x] Full single-player skirmish against the AI played through
             end-of-game Victory/Defeat and the post-game Achievements summary
             screen, returning cleanly to the Main Menu.
@@ -96,6 +97,14 @@ whose CodeWarrior traceback tables name 8,359 and 8,281 functions.
       InstallShield CAB asset picker in `swgb_host`, 24/24 `win32hle` selftests
       and synthetic regression tests across Linux and Windows, GitHub Actions CI & release
       workflows, and up-to-date Build/Play docs with screenshots.
+
+## Known gaps
+
+- Typing in the game assumes a US keyboard. On other keyboards, names and chat
+  get the letters that a US keyboard has in those places, and accented letters
+  can't be typed. Names that already have them work.
+- `F11` switches our window to full screen, so it can't show the game's clock
+  as in the original.
 
 ## Later
 
