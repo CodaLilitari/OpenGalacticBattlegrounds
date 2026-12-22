@@ -300,6 +300,13 @@ static int push_ascii_char(char c) {
     else if (c == '*') { vk = '8'; shift = 1; }
     else if (c == '(') { vk = '9'; shift = 1; }
     else if (c == ')') { vk = '0'; shift = 1; }
+    else if (c == '?') { vk = 0xBF; scan = 0x35; shift = 1; }
+    else if (c == '<') { vk = 0xBC; scan = 0x33; shift = 1; }
+    else if (c == '>') { vk = 0xBE; scan = 0x34; shift = 1; }
+    else if (c == '[' || c == '{') { vk = 0xDB; scan = 0x1A; shift = c == '{'; }
+    else if (c == ']' || c == '}') { vk = 0xDD; scan = 0x1B; shift = c == '}'; }
+    else if (c == '\\' || c == '|') { vk = 0xDC; scan = 0x2B; shift = c == '|'; }
+    else if (c == '`' || c == '~') { vk = 0xC0; scan = 0x29; shift = c == '~'; }
     else return 0;
 
     if (shift) { push_step(OP_KEYDOWN, 0x10, 0x2A, NULL); push_step(OP_WAIT_MS, 15, 0, NULL); }

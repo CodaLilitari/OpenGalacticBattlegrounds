@@ -46,8 +46,7 @@ ACTIONS = {"oneOf": [
     action("wheel", delta={**integer(-1200, 1200), "not": {"const": 0}}),
     action("key", key={"type": "string", "enum": KEYS + list(
         "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789")}),
-    action("type", text={"type": "string", "minLength": 1, "maxLength": 100,
-                         "pattern": r"""^[A-Za-z0-9 _=+.,/;:'"!@#$%^&*()-]+$"""}),
+    action("type", text={"type": "string", "minLength": 1, "maxLength": 100, "pattern": "^[ -~]+$"}),
     action("wait_ms", ms=integer(1, 10000)),
     action("wait_frames", frames=integer(1, 300)),
 ]}
@@ -74,6 +73,8 @@ def encode(item):
 
 
 class Game:
+    # Many clients give up on a call after 60 seconds. One action takes 20 at most.
+    ACT_SECONDS = 40
     EXIT_MESSAGE = ("Game exited before replying. Check the host build and game directory. "
                     "Use --verbose for host diagnostics.")
 
@@ -82,6 +83,7 @@ class Game:
         self.game_dir = game_dir
         self.verbose = verbose
         self.child = self.workspace = self.edition = None
+        self.owed = 0       # commands sent whose reply nobody has read yet
 
     async def close(self):
         """Reap just this server's child, also on client disconnect or cancellation."""
@@ -100,6 +102,7 @@ class Game:
                         pass
                     await child.wait()
             self.child = None
+        self.owed = 0
         if self.workspace is not None:
             self.workspace.cleanup()
             self.workspace = None
@@ -139,15 +142,22 @@ class Game:
                 raise RuntimeError(self.EXIT_MESSAGE)
             async with asyncio.timeout(timeout):
                 self.child.stdin.write(command.encode("ascii") + b"\n")
+                self.owed += 1
                 await self.child.stdin.drain()
-                line = await self.child.stdout.readline()
-            if not line:
-                raise RuntimeError(self.EXIT_MESSAGE)
+                while self.owed:        # replies to requests that were given up come first
+                    line = await self.child.stdout.readline()
+                    if not line:
+                        raise RuntimeError(self.EXIT_MESSAGE)
+                    self.owed -= 1
             result = json.loads(line)
             if not isinstance(result, dict) or type(result.get("ok")) is not bool:
                 raise RuntimeError("Invalid agent reply")
             if result["ok"] and result.get("edition") != self.edition:
                 raise RuntimeError("Host reported the wrong edition. Check the configured binary.")
+        except asyncio.CancelledError:
+            # The client gave up on this request, not on the game. The action goes on, and
+            # the next request skips its reply. When the server ends, lifespan closes the game.
+            raise
         except BaseException as exc:
             # A late reply must never be mistaken for the next action's result.
             with anyio.CancelScope(shield=True):
@@ -160,6 +170,21 @@ class Game:
         if not result.pop("ok"):
             raise ValueError(result.get("error", "Host rejected the command"))
         return {"running": True, **result}
+
+    async def act(self, commands):
+        """Send the commands in order. Returns the state after the last one."""
+        clock = asyncio.get_running_loop().time
+        end = clock() + self.ACT_SECONDS
+        for index, command in enumerate(commands, 1):
+            if index > 1 and clock() > end:
+                raise ValueError(f"Stopped after {index - 1} of {len(commands)} actions, because one "
+                                 f"request may take {self.ACT_SECONDS} seconds. The game goes on. "
+                                 "Send the rest in another request.")
+            try:
+                state = await self.request(command)
+            except Exception as exc:
+                raise ValueError(f"Action {index} failed after {index - 1} acknowledgements: {exc}") from exc
+        return state
 
     async def observe(self):
         if not self.workspace:
@@ -212,8 +237,9 @@ def make_server(game):
             tool("ogb_observe", "Return a PNG of the current game framebuffer and its state. "
                  "Coordinates start at the top left. No desktop capture."),
             tool("ogb_act", "Send 1–32 ordered inputs to the current game. Mouse coordinates are "
-                 "game pixels. Frame waits are relative. Actions run in real time. Use capture "
-                 "to inspect the result. A failed batch may already have applied earlier actions.",
+                 "game pixels. Frame waits are relative. Actions run in real time, for "
+                 f"{game.ACT_SECONDS} seconds at most. Use capture to inspect the result. "
+                 "A failed batch may already have applied earlier actions.",
                  {**fields(actions={"type": "array", "minItems": 1, "maxItems": 32, "items": ACTIONS},
                            capture={"type": "boolean", "default": False}), "required": ["actions"]}),
             tool("ogb_stop", "End this server's game without saving. Unsaved progress will be lost."),
@@ -234,12 +260,7 @@ def make_server(game):
             if name == "ogb_observe":
                 return await game.observe()
             if name == "ogb_act":
-                commands = [encode(item) for item in arguments["actions"]]
-                for index, command in enumerate(commands, 1):
-                    try:
-                        state = await game.request(command)
-                    except Exception as exc:
-                        raise ValueError(f"Action {index} failed after {index - 1} acknowledgements: {exc}") from exc
+                state = await game.act([encode(item) for item in arguments["actions"]])
                 if arguments.get("capture"):
                     try:
                         return await game.observe()

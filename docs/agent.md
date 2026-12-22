@@ -3,7 +3,8 @@
 An MCP client can play one headless base game or Clone Campaigns session at
 a time. The host sends input through the same game callbacks as `--script`.
 The game advances between calls. Captures come from its framebuffer. The
-server has no desktop capture, system input, shell or network listener.
+server has no desktop capture, system input or shell, and it doesn't listen
+on the network. The game that it runs can. See [Play with people](#play-with-people).
 
 ## Connect a client
 
@@ -106,16 +107,31 @@ resources and mission objectives are visible through the game UI only.
 | `drag` | `x`, `y`, `x2`, `y2` and `steps` from 1 to 60 |
 | `wheel` | Nonzero `delta` from −1200 to 1200 |
 | `key` | `key` such as `H`, `ENTER`, `ESC`, `LEFT` or `F4`. See the tool schema for all named keys. |
-| `type` | `text` of 1–100 characters supported by the host's ASCII keyboard mapping |
+| `type` | `text` of 1–100 characters that a US keyboard has |
 | `wait_ms` | `ms` from 1 to 10000 |
 | `wait_frames` | `frames` from 1 to 300 relative to the start of that wait |
 
 The server validates the batch shape before sending it. A later host
 error can leave earlier actions in effect. Inspect the result before
 retrying. A frame wait times out after 20 seconds of host polling time.
-During long loads, use short time waits and check `ogb_state`. A lost
-reply or transport timeout closes the session. Disconnecting the client
-also ends its game.
+During long loads, use short time waits and check `ogb_state`.
+
+One request may take 40 seconds. After that the server sends no more of its
+actions and reports how many it sent. If the client gives up on a request,
+the action under way still finishes, the rest are dropped and the game goes
+on. A game that doesn't answer for two minutes is closed. Disconnecting the
+client also ends its game.
+
+## Play with people
+
+The client can host or join a LAN match through the game's own Multiplayer
+menu. One side creates the game. The other finds it under "Local (LAN) TCP/IP
+Connection". So far this has been tried on one Linux computer, against a
+second copy of the game, with chat both ways.
+
+A game that hosts listens on port 47700 (TCP and UDP) on all of the
+computer's addresses until it ends. Let a client host only on a network that
+you trust.
 
 ## Native pipe for other controllers
 

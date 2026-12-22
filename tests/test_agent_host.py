@@ -90,10 +90,21 @@ def test_live_input_and_capture(launch, tmp_path, cc):
     assert ppm == b"P6\n8 4\n255\n\x11\x22\x33\x44\x55\x66" + bytes(90)
 
 
+def test_typing_covers_a_us_keyboard(launch):
+    every = bytes(range(32, 127))
+    replies, log = launch(b"type " + every + b"\nquit\n")
+    assert replies[0]["ok"]
+    assert len([line for line in log.splitlines()
+                if line.startswith(b"key 1 ") and line != b"key 1 16"]) == len(every)    # 16 is Shift
+    replies, log = launch(b"type ?\nquit\n")
+    assert [line for line in log.splitlines() if line.startswith(b"key ")] == [
+        b"key 1 16", b"key 1 191", b"key 0 191", b"key 0 16"]
+
+
 def test_malformed_commands_and_closed_pipe(launch, tmp_path):
     bad = [b"snap ../bad.ppm", b"move -1 1", b"rclick 8 0", b"drag 1 1 2 2 61",
            b"key F1x", b"wait_ms 10001", b"wait_frames 0", b"wheel 0", b"quit now",
-           b"move 999999999999999999999 1", b"key 0x1B", b"type abc[", b"type xyz\x00",
+           b"move 999999999999999999999 1", b"key 0x1B", b"type abc\xe9", b"type xyz\x00",
            b"type " + b"a" * 1024]
     replies, log = launch(b"\n".join(bad + [b"state\n"]))  # EOF without quit
     assert all(not r["ok"] and r["error"] for r in replies[:-1])

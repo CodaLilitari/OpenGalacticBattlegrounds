@@ -56,7 +56,7 @@ def test_client_plays_both_editions(agent_host, game_data, tmp_path):
                     await call("act", actions=[{"op": "key", "key": "0x41"}], fail=True)
                     await call("act", actions=[{"op": "move", "x": 8, "y": 0}], fail=True)
                     batch = await call("act", actions=[
-                        {"op": "type", "text": "Test 42"},
+                        {"op": "type", "text": "Ready? [42]"},
                         {"op": "key", "key": "ENTER"},
                         {"op": "wait_ms", "ms": 5},
                         {"op": "drag", "x": 0, "y": 0, "x2": 4, "y2": 2, "steps": 3},
@@ -105,6 +105,46 @@ def test_timeout_discards_session(agent_host, game_data):
             assert game.child is game.workspace is None
             assert child.returncode is not None
             assert not directory.exists()
+        finally:
+            await game.close()
+
+    asyncio.run(asyncio.wait_for(exercise(), 20))
+
+
+def test_giving_up_on_a_request_keeps_the_game(agent_host, game_data):
+    async def exercise():
+        game = ogb_mcp.Game({"base": agent_host}, game_data)
+        await game.start("base")
+        child = game.child
+        try:
+            replies, child.stdout = child.stdout, asyncio.StreamReader()    # hold the replies back
+            for x in (5, 6):
+                request = asyncio.create_task(game.request(f"move {x} 2"))
+                await asyncio.sleep(0.05)
+                request.cancel()
+                with pytest.raises(asyncio.CancelledError):
+                    await request
+            assert game.child is child and child.returncode is None
+            child.stdout = replies
+            # Not the replies to the two requests before it.
+            assert (await game.request("move 1 1"))["cursor_x"] == 1
+            assert (await game.request("state"))["cursor_x"] == 1
+        finally:
+            await game.close()
+
+    asyncio.run(asyncio.wait_for(exercise(), 20))
+
+
+def test_one_request_has_a_time_limit(agent_host, game_data, monkeypatch):
+    async def exercise():
+        game = ogb_mcp.Game({"base": agent_host}, game_data)
+        await game.start("base")
+        try:
+            assert (await game.act(["move 1 1", "move 2 2"]))["cursor_x"] == 2
+            monkeypatch.setattr(game, "ACT_SECONDS", -1)
+            with pytest.raises(ValueError, match="Stopped after 1 of 3 actions"):
+                await game.act(["move 3 3", "move 4 1", "move 5 1"])
+            assert (await game.request("state"))["cursor_x"] == 3
         finally:
             await game.close()
 
