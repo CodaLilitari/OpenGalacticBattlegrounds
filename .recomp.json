@@ -1,0 +1,18 @@
+{
+  "$schema": "https://recomp.fyi/schema/v1.json",
+  "game": "Star Wars: Galactic Battlegrounds",
+  "wikidata": "Q1194920",
+  "system": "PC (Windows)",
+  "type": "recomp",
+  "original": [
+    { "revision": "1.1 (Steam, Galactic Battlegrounds Saga)", "serial": "356500" },
+    { "region": "USA", "revision": "1.1 (two-disc retail)" }
+  ],
+  "project": "OpenGalacticBattlegrounds",
+  "status": "playable",
+  "targets": ["Windows", "Linux"],
+  "toolchain": "pcrecomp",
+  "approach": "Static recompilation, with function names recovered from the 2003 Mac release",
+  "maintainers": [{ "name": "Andrei Kiralv", "link": "https://github.com/CodaLilitari" }],
+  "notes": "Covers the base game and Clone Campaigns: skirmishes, campaigns, the Scenario Editor and two-player LAN games. You build it on your own computer from your own copy."
+}
